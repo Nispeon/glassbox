@@ -476,6 +476,67 @@ describe('createCdpBrowserDriver', () => {
     expect(remaining).toBe(0);
   });
 
+  it('tracks the spotlight overlay when the element shifts layout and removes it when the element disappears', async () => {
+    await driver.goto('/');
+
+    await driver.highlight(
+      { by: 'role', role: 'button', name: 'Submit Order' },
+      'Track me',
+    );
+
+    const before = await page.evaluate(() => {
+      const btn = Array.from(document.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('Submit Order'),
+      )!;
+      const ring = document.querySelector('[data-glassbox-spotlight="true"]') as HTMLElement;
+      return {
+        btnTop: Math.round(btn.getBoundingClientRect().top),
+        ringTop: Math.round(ring.getBoundingClientRect().top),
+      };
+    });
+    expect(Math.abs(before.ringTop - (before.btnTop - 4))).toBeLessThanOrEqual(2);
+
+    // Shift layout by inserting a 120px banner above the form
+    await page.evaluate(() => {
+      const spacer = document.createElement('div');
+      spacer.id = 'layout-shift-banner';
+      spacer.style.height = '120px';
+      document.body.prepend(spacer);
+    });
+
+    await page.waitForTimeout(100);
+
+    const afterMove = await page.evaluate(() => {
+      const btn = Array.from(document.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('Submit Order'),
+      )!;
+      const ring = document.querySelector('[data-glassbox-spotlight="true"]') as HTMLElement | null;
+      return {
+        btnTop: Math.round(btn.getBoundingClientRect().top),
+        ringTop: ring ? Math.round(ring.getBoundingClientRect().top) : null,
+      };
+    });
+
+    expect(afterMove.btnTop).toBeGreaterThan(before.btnTop + 100);
+    expect(afterMove.ringTop).not.toBeNull();
+    expect(Math.abs(afterMove.ringTop! - (afterMove.btnTop - 4))).toBeLessThanOrEqual(2);
+
+    // Hide the target element -> spotlight should auto-remove instead of floating
+    await page.evaluate(() => {
+      const btn = Array.from(document.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('Submit Order'),
+      ) as HTMLElement;
+      btn.style.display = 'none';
+    });
+
+    await page.waitForTimeout(100);
+
+    const afterHideCount = await page.evaluate(
+      () => document.querySelectorAll('[data-glassbox-spotlight="true"]').length,
+    );
+    expect(afterHideCount).toBe(0);
+  });
+
   it('captures PNG screenshots and concise DOM snapshots', async () => {
     await driver.goto('/');
     await driver.performAction({

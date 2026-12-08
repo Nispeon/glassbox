@@ -464,19 +464,18 @@ export function createCdpBrowserDriver(
     await callOnElement(
       objectId,
       `function(badgeLabel) {
+        if (typeof window.__glassboxSpotlightCleanup === 'function') {
+          window.__glassboxSpotlightCleanup();
+        }
         const existing = document.querySelectorAll('[data-glassbox-spotlight="true"]');
         for (let i = 0; i < existing.length; i++) existing[i].remove();
 
-        const rect = this.getBoundingClientRect();
+        const target = this;
         const pad = 4;
         const ring = document.createElement('div');
         ring.setAttribute('data-glassbox-spotlight', 'true');
         Object.assign(ring.style, {
           position: 'fixed',
-          top: Math.max(0, rect.top - pad) + 'px',
-          left: Math.max(0, rect.left - pad) + 'px',
-          width: Math.max(0, rect.width + pad * 2) + 'px',
-          height: Math.max(0, rect.height + pad * 2) + 'px',
           borderRadius: '8px',
           border: '2px solid #38bdf8',
           boxShadow: '0 0 0 4px rgba(56, 189, 248, 0.25), 0 0 18px rgba(56, 189, 248, 0.6)',
@@ -485,15 +484,14 @@ export function createCdpBrowserDriver(
           boxSizing: 'border-box',
         });
 
+        let badge = null;
         if (badgeLabel) {
-          const badge = document.createElement('div');
+          badge = document.createElement('div');
           badge.setAttribute('data-glassbox-spotlight-label', 'true');
           badge.textContent = badgeLabel;
-          const placeBelow = rect.top < 32;
           Object.assign(badge.style, {
             position: 'absolute',
             left: '0px',
-            top: placeBelow ? 'calc(100% + 6px)' : '-28px',
             background: '#0ea5e9',
             color: '#ffffff',
             fontFamily: 'system-ui, sans-serif',
@@ -509,7 +507,68 @@ export function createCdpBrowserDriver(
           ring.appendChild(badge);
         }
 
+        let rafId = 0;
+        let stopped = false;
+
+        const cleanup = () => {
+          if (stopped) return;
+          stopped = true;
+          if (rafId) cancelAnimationFrame(rafId);
+          window.removeEventListener('scroll', sync, true);
+          window.removeEventListener('resize', sync);
+          ring.remove();
+          if (window.__glassboxSpotlightCleanup === cleanup) {
+            delete window.__glassboxSpotlightCleanup;
+          }
+        };
+
+        const sync = () => {
+          if (stopped) return;
+          if (!target || !target.isConnected) {
+            cleanup();
+            return;
+          }
+          const style = window.getComputedStyle(target);
+          if (
+            style.display === 'none' ||
+            style.visibility === 'hidden' ||
+            Number.parseFloat(style.opacity || '1') === 0
+          ) {
+            cleanup();
+            return;
+          }
+          const rect = target.getBoundingClientRect();
+          if (rect.width <= 0 || rect.height <= 0) {
+            cleanup();
+            return;
+          }
+          ring.style.top = (rect.top - pad) + 'px';
+          ring.style.left = (rect.left - pad) + 'px';
+          ring.style.width = (rect.width + pad * 2) + 'px';
+          ring.style.height = (rect.height + pad * 2) + 'px';
+          if (badge) {
+            badge.style.top = rect.top < 32 ? 'calc(100% + 6px)' : '-28px';
+          }
+        };
+
         (document.documentElement || document.body).appendChild(ring);
+        window.__glassboxSpotlightCleanup = cleanup;
+        window.addEventListener('scroll', sync, true);
+        window.addEventListener('resize', sync);
+        sync();
+
+        const tick = () => {
+          if (stopped) return;
+          if (!ring.isConnected) {
+            cleanup();
+            return;
+          }
+          sync();
+          if (!stopped) {
+            rafId = requestAnimationFrame(tick);
+          }
+        };
+        rafId = requestAnimationFrame(tick);
       }`,
       [label ?? ''],
     );
@@ -556,6 +615,9 @@ export function createCdpBrowserDriver(
 
   async function clearHighlight(): Promise<void> {
     await evaluateValue<void>(`(() => {
+      if (typeof window.__glassboxSpotlightCleanup === 'function') {
+        window.__glassboxSpotlightCleanup();
+      }
       const els = document.querySelectorAll('[data-glassbox-spotlight="true"]');
       for (let i = 0; i < els.length; i++) els[i].remove();
     })()`);
