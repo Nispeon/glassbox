@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ChatMessage } from '../../core/types.js';
 
 export interface ChatPanelProps {
   messages: ChatMessage[];
   disabled?: boolean;
+  height?: number;
   onSendMessage: (text: string) => void | Promise<void>;
 }
 
@@ -13,8 +14,16 @@ const SENDER_LABELS: Record<ChatMessage['sender'], string> = {
   system: 'System',
 };
 
-export function ChatPanel({ messages, disabled = false, onSendMessage }: ChatPanelProps) {
+export function ChatPanel({ messages, disabled = false, height, onSendMessage }: ChatPanelProps) {
   const [draft, setDraft] = useState('');
+  const messagesRef = useRef<HTMLDivElement | null>(null);
+  const lastMessageId = messages[messages.length - 1]?.id;
+
+  useEffect(() => {
+    const el = messagesRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, [messages.length, lastMessageId]);
 
   const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -25,10 +34,14 @@ export function ChatPanel({ messages, disabled = false, onSendMessage }: ChatPan
   };
 
   return (
-    <section className="gb-chat" aria-label="Agent chat">
+    <section
+      className="gb-chat"
+      aria-label="Agent chat"
+      style={height !== undefined ? { height: `${height}px` } : undefined}
+    >
       <div className="gb-chat-header">Agent Chat</div>
 
-      <div className="gb-chat-messages" role="log" aria-live="polite">
+      <div ref={messagesRef} className="gb-chat-messages" role="log" aria-live="polite">
         {messages.length === 0 ? (
           <div className="gb-chat-bubble gb-chat-bubble--system">
             Ask a question about this step or request a plan edit.

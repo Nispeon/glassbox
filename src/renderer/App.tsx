@@ -35,6 +35,7 @@ export function App({ api }: AppProps) {
   const [session, setSession] = useState<WalkthroughSessionState | null>(null);
   const [urlInput, setUrlInput] = useState('');
   const [leftRatio, setLeftRatio] = useState(65);
+  const [chatHeight, setChatHeight] = useState(250);
   const [diagramModalOpen, setDiagramModalOpen] = useState(false);
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -294,9 +295,32 @@ export function App({ api }: AppProps) {
                     .then((msg) => setSession((prev) => appendChatMessage(prev, msg)));
                 }}
               />
+              <div
+                role="separator"
+                aria-orientation="horizontal"
+                aria-label="Resize chat panel"
+                className="gb-divider-horizontal"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  const startY = e.clientY;
+                  const startHeight = chatHeight;
+                  const maxHeight = Math.max(280, Math.round((window.innerHeight || 900) * 0.72));
+                  const onMove = (moveEvent: MouseEvent) => {
+                    const deltaY = startY - moveEvent.clientY;
+                    setChatHeight(Math.max(140, Math.min(maxHeight, Math.round(startHeight + deltaY))));
+                  };
+                  const onUp = () => {
+                    window.removeEventListener('mousemove', onMove);
+                    window.removeEventListener('mouseup', onUp);
+                  };
+                  window.addEventListener('mousemove', onMove);
+                  window.addEventListener('mouseup', onUp);
+                }}
+              />
               <ChatPanel
                 messages={session.chat}
                 disabled={session.agentState === 'ended'}
+                height={chatHeight}
                 onSendMessage={(text) => {
                   if (!resolvedApi) return;
                   void resolvedApi

@@ -618,4 +618,86 @@ describe('Glassbox Renderer App', () => {
 
     expect(leftPane.style.width).not.toBe('65%');
   });
+
+  it('auto-scrolls the chat log to the bottom when new messages appear', async () => {
+    const session = makeSession({
+      chat: [
+        {
+          id: 'm1',
+          sender: 'agent',
+          text: 'Initial walkthrough ready.',
+          timestamp: 1_700_000_000_100,
+        },
+      ],
+    });
+    const { api, emitSessionUpdate } = createFakeApi(session);
+
+    render(<App api={api} />);
+
+    const chatLog = await screen.findByRole('log');
+    Object.defineProperty(chatLog, 'scrollHeight', {
+      configurable: true,
+      get: () => 840,
+    });
+    chatLog.scrollTop = 0;
+
+    act(() => {
+      emitSessionUpdate({
+        ...session,
+        chat: [
+          ...session.chat,
+          {
+            id: 'm2',
+            sender: 'agent',
+            text: 'Here is the explanation of the POST /api/promo handler.',
+            timestamp: 1_700_000_001_000,
+          },
+        ],
+      });
+    });
+
+    await waitFor(() => {
+      expect(chatLog.scrollTop).toBe(840);
+    });
+  });
+
+  it('pans the flow diagram by click-and-dragging and resets pan on Reset zoom', async () => {
+    const user = userEvent.setup();
+    const session = makeSession();
+    const { api } = createFakeApi(session);
+
+    render(<App api={api} />);
+
+    const canvas = await screen.findByTestId('diagram-canvas-inline');
+    const stage = screen.getByTestId('diagram-stage-inline');
+    expect(stage).toHaveStyle({ transform: 'translate(0px, 0px)' });
+
+    fireEvent.mouseDown(canvas, { clientX: 200, clientY: 150 });
+    fireEvent.mouseMove(window, { clientX: 280, clientY: 190 });
+    fireEvent.mouseUp(window);
+
+    expect(stage).toHaveStyle({ transform: 'translate(80px, 40px)' });
+
+    await user.click(screen.getByRole('button', { name: /reset zoom/i }));
+    expect(stage).toHaveStyle({ transform: 'translate(0px, 0px)' });
+  });
+
+  it('resizes the chat panel vertically when dragging its top separator upward', async () => {
+    const session = makeSession();
+    const { api } = createFakeApi(session);
+
+    render(<App api={api} />);
+
+    const chatSection = await screen.findByRole('region', { name: /agent chat/i });
+    const separator = screen.getByRole('separator', { name: /resize chat panel/i });
+
+    const initialHeight = Number.parseInt(chatSection.style.height || '250', 10);
+
+    fireEvent.mouseDown(separator, { clientY: 500 });
+    fireEvent.mouseMove(window, { clientY: 380 });
+    fireEvent.mouseUp(window);
+
+    const nextHeight = Number.parseInt(chatSection.style.height || '0', 10);
+    expect(nextHeight).toBeGreaterThan(initialHeight);
+  });
 });

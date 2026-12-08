@@ -39,6 +39,20 @@ For local development with Vite hot reload:
 npm run dev
 ```
 
+### Try the built-in Demo App
+
+Glassbox ships with a self-contained Express Checkout + Live WebSocket demo app under [`examples/demo-app/`](./examples/demo-app/):
+
+```bash
+# Terminal 1: start the demo web app on http://127.0.0.1:4173
+npm run demo
+
+# Terminal 2 (optional): push a pre-built 5-step showcase walkthrough into Glassbox
+npm run demo:walkthrough
+```
+
+Or keep `npm run demo` running and ask your coding agent: *"Walk me through `examples/demo-app` in Glassbox at http://127.0.0.1:4173"*.
+
 ---
 
 ## Teaching Your AI Agents to Use Glassbox (MCP + Skill)

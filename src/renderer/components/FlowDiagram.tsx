@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type {
   DiagramLayer,
   DiagramLayout,
@@ -84,11 +84,18 @@ function truncateText(text: string, maxChars: number): string {
 
 export function FlowDiagram({ layout, modalOpen, onModalOpenChange }: FlowDiagramProps) {
   const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [isPanning, setIsPanning] = useState(false);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const didDragRef = useRef(false);
   const uid = useId().replace(/:/g, '');
 
   const nodesById = new Map(layout.nodes.map((node) => [node.id, node]));
   const selectedNode = selectedNodeId ? nodesById.get(selectedNodeId) ?? null : null;
+
+  useEffect(() => {
+    setPan({ x: 0, y: 0 });
+  }, [layout.title, layout.nodes.length]);
 
   useEffect(() => {
     if (!modalOpen) return;
@@ -105,6 +112,40 @@ export function FlowDiagram({ layout, modalOpen, onModalOpenChange }: FlowDiagra
     setZoom((prev) => Math.max(0.5, Math.min(2, Number((prev + delta).toFixed(2)))));
   };
 
+  const resetView = () => {
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+  };
+
+  const startPan = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const originX = pan.x;
+    const originY = pan.y;
+    didDragRef.current = false;
+    setIsPanning(true);
+
+    const onMove = (moveEvent: MouseEvent) => {
+      const dx = moveEvent.clientX - startX;
+      const dy = moveEvent.clientY - startY;
+      if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
+        didDragRef.current = true;
+      }
+      setPan({ x: Math.round(originX + dx), y: Math.round(originY + dy) });
+    };
+
+    const onUp = () => {
+      setIsPanning(false);
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
   const renderGraphSvg = (suffix: string, inModal: boolean) => {
     const activeArrowId = `gb-arrow-active-${uid}-${suffix}`;
     const idleArrowId = `gb-arrow-idle-${uid}-${suffix}`;
@@ -113,7 +154,18 @@ export function FlowDiagram({ layout, modalOpen, onModalOpenChange }: FlowDiagra
     const scaledHeight = Math.round(layout.height * zoom);
 
     return (
-      <div className={`gb-diagram-canvas ${inModal ? 'gb-diagram-canvas--modal' : ''}`}>
+      <div
+        data-testid={`diagram-canvas-${suffix}`}
+        className={`gb-diagram-canvas ${inModal ? 'gb-diagram-canvas--modal' : ''} ${
+          isPanning ? 'gb-diagram-canvas--panning' : ''
+        }`}
+        onMouseDown={startPan}
+      >
+        <div
+          data-testid={`diagram-stage-${suffix}`}
+          className="gb-diagram-stage"
+          style={{ transform: `translate(${pan.x}px, ${pan.y}px)` }}
+        >
         <svg
           width={scaledWidth}
           height={scaledHeight}
@@ -222,9 +274,13 @@ export function FlowDiagram({ layout, modalOpen, onModalOpenChange }: FlowDiagra
                 aria-label={node.label}
                 aria-pressed={isSelected}
                 className="gb-diagram-node"
-                onClick={() =>
-                  setSelectedNodeId((prev) => (prev === node.id ? null : node.id))
-                }
+                onClick={() => {
+                  if (didDragRef.current) {
+                    didDragRef.current = false;
+                    return;
+                  }
+                  setSelectedNodeId((prev) => (prev === node.id ? null : node.id));
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
@@ -280,6 +336,7 @@ export function FlowDiagram({ layout, modalOpen, onModalOpenChange }: FlowDiagra
             );
           })}
         </svg>
+        </div>
       </div>
     );
   };
@@ -331,7 +388,7 @@ export function FlowDiagram({ layout, modalOpen, onModalOpenChange }: FlowDiagra
         <button
           type="button"
           className="gb-btn gb-btn--sm"
-          onClick={() => setZoom(1)}
+          onClick={resetView}
         >
           Reset zoom
         </button>

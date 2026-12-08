@@ -14,6 +14,8 @@
     "build:renderer": "vite build",
     "build": "npm run build:node && npm run build:renderer",
     "start": "npm run build && electron .",
+    "demo": "node examples/demo-app/server.mjs",
+    "demo:walkthrough": "node examples/demo-app/push-walkthrough.mjs",
     "mcp": "node dist/mcp/cli.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
