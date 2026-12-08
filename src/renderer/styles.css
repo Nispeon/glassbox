@@ -289,7 +289,10 @@ textarea {
   gap: 6px;
   overflow-x: auto;
   flex: 1;
+  min-width: 0;
   padding-bottom: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
 }
 
 .gb-step-pill {

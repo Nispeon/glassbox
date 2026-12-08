@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import type { WalkthroughSessionState } from '../../core/types.js';
 
 export interface TransportBarProps {
@@ -18,6 +19,23 @@ export function TransportBar({
   const isRunning = session.steps.some((step) => step.status === 'running');
   const canRunNext = !isRunning && session.currentStepIndex < session.steps.length - 1;
   const canReplay = !isRunning && session.steps.length > 0;
+  const pillRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const focusedStepIndex =
+    session.viewingSnapshotIndex !== null
+      ? session.viewingSnapshotIndex
+      : session.currentStepIndex;
+
+  useEffect(() => {
+    if (focusedStepIndex < 0) return;
+    const activePill = pillRefs.current[focusedStepIndex];
+    if (activePill && typeof activePill.scrollIntoView === 'function') {
+      activePill.scrollIntoView({
+        behavior: 'smooth',
+        inline: 'center',
+        block: 'nearest',
+      });
+    }
+  }, [focusedStepIndex]);
 
   return (
     <div className="gb-transport">
@@ -42,6 +60,9 @@ export function TransportBar({
           return (
             <button
               key={step.spec.id}
+              ref={(el) => {
+                pillRefs.current[index] = el;
+              }}
               type="button"
               className={pillClass}
               disabled={!canClick}
