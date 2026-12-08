@@ -22,6 +22,12 @@ function isLocalHostname(hostname: string): boolean {
   );
 }
 
+function parseNonNegativeInt(raw: string | undefined, fallback: number): number {
+  if (!raw) return fallback;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+}
+
 function parsePositiveInt(raw: string | undefined, fallback: number): number {
   if (!raw) return fallback;
   const parsed = Number.parseInt(raw, 10);
@@ -93,6 +99,7 @@ async function createAppWindow(): Promise<void> {
   const cdpAdapter = createElectronCdpAdapter(browserView.webContents);
   const browser = createCdpBrowserDriver(cdpAdapter, {
     actionTimeoutMs: parsePositiveInt(process.env.GLASSBOX_ACTION_TIMEOUT_MS, 10_000),
+    telegraphMs: parseNonNegativeInt(process.env.GLASSBOX_TELEGRAPH_MS, 450),
     screenshotFallback: async () => {
       if (!browserView) return undefined;
       const image = await browserView.webContents.capturePage();

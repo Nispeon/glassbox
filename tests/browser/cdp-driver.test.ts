@@ -305,6 +305,7 @@ describe('createCdpBrowserDriver', () => {
     driver = createCdpBrowserDriver(adaptPlaywrightCdp(cdp), {
       resolveUrl: (u) => (u.startsWith('/') ? `${server.baseUrl}${u}` : u),
       actionTimeoutMs: 1500,
+      telegraphMs: 0,
     });
   });
 
@@ -535,6 +536,51 @@ describe('createCdpBrowserDriver', () => {
       () => document.querySelectorAll('[data-glassbox-spotlight="true"]').length,
     );
     expect(afterHideCount).toBe(0);
+  });
+
+  it('telegraphs the spotlight before clicking and emits a click ripple when telegraphMs > 0', async () => {
+    const telegraphedDriver = createCdpBrowserDriver(adaptPlaywrightCdp(cdp), {
+      resolveUrl: (u) => (u.startsWith('/') ? `${server.baseUrl}${u}` : u),
+      actionTimeoutMs: 5000,
+      telegraphMs: 220,
+    });
+
+    await telegraphedDriver.goto('/');
+
+    // Instrument the Submit Order button to record whether the spotlight was already visible when clicked
+    await page.evaluate(() => {
+      const btn = Array.from(document.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('Submit Order'),
+      )!;
+      (window as unknown as { __clickObserved?: { hadSpotlight: boolean; at: number } }).__clickObserved =
+        undefined;
+      btn.addEventListener('click', () => {
+        (window as unknown as { __clickObserved?: { hadSpotlight: boolean; at: number } }).__clickObserved =
+          {
+            hadSpotlight: document.querySelectorAll('[data-glassbox-spotlight="true"]').length === 1,
+            at: performance.now(),
+          };
+      });
+    });
+
+    const start = Date.now();
+    await telegraphedDriver.performAction(
+      {
+        type: 'click',
+        locator: { by: 'role', role: 'button', name: 'Submit Order' },
+      },
+      { spotlightLabel: 'Click submit' },
+    );
+    const elapsed = Date.now() - start;
+
+    const observed = await page.evaluate(() => ({
+      click: (window as unknown as { __clickObserved?: { hadSpotlight: boolean } }).__clickObserved,
+      rippleCount: document.querySelectorAll('[data-glassbox-ripple="true"]').length,
+    }));
+
+    expect(elapsed).toBeGreaterThanOrEqual(190);
+    expect(observed.click?.hadSpotlight).toBe(true);
+    expect(observed.rippleCount).toBe(1);
   });
 
   it('captures PNG screenshots and concise DOM snapshots', async () => {

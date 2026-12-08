@@ -1,8 +1,66 @@
 import { useEffect, useMemo, useState } from 'react';
 import { resolveStepDiagram } from '../../core/diagram.js';
-import type { WalkthroughSessionState } from '../../core/types.js';
+import type { ElementLocator, StepAction, WalkthroughSessionState } from '../../core/types.js';
 import { FlowDiagram } from './FlowDiagram.js';
 import { NetworkDrawer } from './NetworkDrawer.js';
+
+function formatLocatorLabel(locator: ElementLocator): string {
+  switch (locator.by) {
+    case 'role':
+      return locator.name ? `${locator.role} "${locator.name}"` : locator.role;
+    case 'label':
+      return `"${locator.label}"`;
+    case 'placeholder':
+      return `placeholder "${locator.placeholder}"`;
+    case 'text':
+      return `"${locator.text}"`;
+    case 'testId':
+      return `[data-testid="${locator.testId}"]`;
+    case 'css':
+      return locator.selector;
+  }
+}
+
+function formatActionPill(action: StepAction): { verb: string; detail: string } {
+  switch (action.type) {
+    case 'goto':
+      return { verb: 'Go to', detail: action.url };
+    case 'click':
+      return { verb: 'Click', detail: formatLocatorLabel(action.locator) };
+    case 'fill':
+      return {
+        verb: 'Fill',
+        detail: `${formatLocatorLabel(action.locator)} → ${action.value}`,
+      };
+    case 'select':
+      return {
+        verb: 'Select',
+        detail: `${formatLocatorLabel(action.locator)} → ${action.value}`,
+      };
+    case 'press':
+      return {
+        verb: 'Press',
+        detail: action.locator
+          ? `${action.key} on ${formatLocatorLabel(action.locator)}`
+          : action.key,
+      };
+    case 'wait':
+      return {
+        verb: 'Wait',
+        detail: action.locator
+          ? `for ${formatLocatorLabel(action.locator)}`
+          : `${action.ms ?? 0}ms`,
+      };
+    case 'assert': {
+      const state = action.state ?? 'visible';
+      const suffix = action.textContains ? ` containing "${action.textContains}"` : '';
+      return {
+        verb: 'Assert',
+        detail: `${state} ${formatLocatorLabel(action.locator)}${suffix}`,
+      };
+    }
+  }
+}
 
 export interface StepInspectorProps {
   session: WalkthroughSessionState;
@@ -60,6 +118,17 @@ export function StepInspector({
         </span>
         <h2 className="gb-step-title">{step.spec.title}</h2>
         <p className="gb-step-headline">{step.spec.headline}</p>
+        {(() => {
+          const pill = formatActionPill(step.spec.action);
+          return (
+            <div className="gb-action-pill" data-testid="step-action-pill">
+              <span className="gb-action-pill-verb">{pill.verb}</span>
+              <span className="gb-action-pill-detail" title={pill.detail}>
+                {pill.detail}
+              </span>
+            </div>
+          );
+        })()}
       </div>
 
       {step.status === 'failed' ? (

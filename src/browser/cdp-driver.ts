@@ -23,6 +23,7 @@ export interface CdpSessionAdapter {
 export interface CdpBrowserDriverOptions {
   resolveUrl?: (url: string) => string;
   actionTimeoutMs?: number;
+  telegraphMs?: number;
   screenshotFallback?: () => Promise<string | undefined>;
 }
 
@@ -164,6 +165,7 @@ export function createCdpBrowserDriver(
 ): BrowserDriver {
   const resolveUrl = opts.resolveUrl ?? ((u: string) => u);
   const actionTimeoutMs = opts.actionTimeoutMs ?? DEFAULT_ACTION_TIMEOUT_MS;
+  const telegraphMs = Math.max(0, opts.telegraphMs ?? 0);
   const screenshotFallback = opts.screenshotFallback;
 
   let enablePromise: Promise<void> | null = null;
@@ -632,6 +634,35 @@ export function createCdpBrowserDriver(
     }
   }
 
+  async function emitClickRipple(x: number, y: number): Promise<void> {
+    await evaluateValue<void>(`(() => {
+      const ripple = document.createElement('div');
+      ripple.setAttribute('data-glassbox-ripple', 'true');
+      Object.assign(ripple.style, {
+        position: 'fixed',
+        left: (${x} - 14) + 'px',
+        top: (${y} - 14) + 'px',
+        width: '28px',
+        height: '28px',
+        borderRadius: '999px',
+        border: '2px solid #38bdf8',
+        background: 'rgba(56, 189, 248, 0.28)',
+        pointerEvents: 'none',
+        zIndex: '2147483647',
+        transform: 'scale(0.5)',
+        opacity: '1',
+        transition: 'transform 380ms ease-out, opacity 380ms ease-out',
+        boxSizing: 'border-box',
+      });
+      (document.documentElement || document.body).appendChild(ripple);
+      requestAnimationFrame(() => {
+        ripple.style.transform = 'scale(2.1)';
+        ripple.style.opacity = '0';
+      });
+      setTimeout(() => ripple.remove(), 420);
+    })()`).catch(() => undefined);
+  }
+
   async function performAction(
     action: StepAction,
     actionOpts?: { spotlightLabel?: string },
@@ -648,6 +679,9 @@ export function createCdpBrowserDriver(
         const objectId = await waitForVisibleElement(action.locator, actionTimeoutMs);
         try {
           await highlightObjectId(objectId, label);
+          if (telegraphMs > 0) {
+            await sleep(telegraphMs);
+          }
           const center = await callOnElement<{ x: number; y: number }>(
             objectId,
             `function() {
@@ -655,6 +689,7 @@ export function createCdpBrowserDriver(
               return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
             }`,
           );
+          await emitClickRipple(center.x, center.y);
           await cdp.send('Input.dispatchMouseEvent', {
             type: 'mouseMoved',
             x: center.x,
@@ -684,6 +719,9 @@ export function createCdpBrowserDriver(
         const objectId = await waitForVisibleElement(action.locator, actionTimeoutMs);
         try {
           await highlightObjectId(objectId, label);
+          if (telegraphMs > 0) {
+            await sleep(Math.min(telegraphMs, 300));
+          }
           await callOnElement(
             objectId,
             `function(val) {
@@ -717,6 +755,9 @@ export function createCdpBrowserDriver(
         const objectId = await waitForVisibleElement(action.locator, actionTimeoutMs);
         try {
           await highlightObjectId(objectId, label);
+          if (telegraphMs > 0) {
+            await sleep(Math.min(telegraphMs, 300));
+          }
           const selected = await callOnElement<{ ok: boolean; error?: string }>(
             objectId,
             `function(val) {

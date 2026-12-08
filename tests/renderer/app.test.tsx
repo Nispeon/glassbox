@@ -700,4 +700,16 @@ describe('Glassbox Renderer App', () => {
     const nextHeight = Number.parseInt(chatSection.style.height || '0', 10);
     expect(nextHeight).toBeGreaterThan(initialHeight);
   });
+
+  it('displays a glanceable action pill describing what the current step interacts with', async () => {
+    const session = makeSession({ currentStepIndex: 1 });
+    const { api } = createFakeApi(session);
+
+    render(<App api={api} />);
+
+    const pill = await screen.findByTestId('step-action-pill');
+    expect(pill).toHaveTextContent(/fill/i);
+    expect(pill).toHaveTextContent(/promo code/i);
+    expect(pill).toHaveTextContent(/SAVE20/);
+  });
 });
