@@ -6,6 +6,8 @@ Glassbox pairs a native embedded Chromium browser with step-by-step playback, au
 
 Works with **Claude Code**, **OpenCode**, **Antigravity**, **Codex**, or any MCP-compatible agent.
 
+![Glassbox interactive walkthrough demo](./docs/assets/glassbox-demo.gif)
+
 ---
 
 ## Why Glassbox?
@@ -18,6 +20,14 @@ Instead of reading a 400-line markdown walkthrough or manually clicking through 
 2. Glassbox runs each step inside a real Chromium view with an on-page spotlight and **pauses after every step**.
 3. At each pause you see a 1–2 sentence headline, a **step-synced animated flow diagram**, auto-captured **HTTP/GraphQL/WebSocket payloads**, and clickable **PR code pointers**—while longer written explanations stay collapsed until you want them.
 4. You can chat directly with the exact agent that built the PR right beside the browser: ask why an endpoint returned `201`, ask it to test an edge case live, or ask it to edit the walkthrough plan on the fly.
+
+---
+
+## Screenshots
+
+| Live Walkthrough + Animated Flow Diagram + Chat | Backend & Network CDP Capture |
+| --- | --- |
+| ![Live walkthrough with animated flow diagram and chat](./docs/assets/screenshot-walkthrough.png) | ![Backend and network drawer capturing POST 201 JSON payload](./docs/assets/screenshot-backend-network.png) |
 
 ---
 
@@ -149,10 +159,30 @@ npm test              # Full suite
 
 ---
 
+## Custom Local Domains & Environment Variables
+
+Glassbox works with any local web stack—not just `127.0.0.1` or `localhost`. You can point walkthroughs or the URL bar at custom virtual hosts such as `http://myapp.test:8000` or `https://myapp.test:8443`:
+
+- **Self-signed HTTPS certificates** are automatically trusted for loopback addresses (`localhost`, `127.*`, `::1`) and RFC-reserved local development TLDs (`*.localhost`, `*.test`, `*.local`, `*.invalid`).
+- For non-standard internal domains (e.g. `app.dev` or `*.staging.internal`), pass a comma-separated list via `GLASSBOX_TRUSTED_HOSTS`:
+
+```bash
+GLASSBOX_TRUSTED_HOSTS="app.dev,*.staging.internal" npm start
+```
+
+| Env var | Default | Purpose |
+| --- | --- | --- |
+| `GLASSBOX_TRUSTED_HOSTS` | *(empty)* | Extra comma-separated hostnames or `*.domain` wildcards to trust for local self-signed HTTPS certs |
+| `GLASSBOX_TELEGRAPH_MS` | `450` | Pre-action spotlight preview delay in milliseconds before clicks (`0` disables delay) |
+| `GLASSBOX_AWAIT_TIMEOUT_MS` | `45000` | Default `walkthrough_await_user` long-poll window |
+| `GLASSBOX_IDLE_PAUSE_MS` | `300000` | Inactivity timeout before auto-pausing an agent listener |
+
+---
+
 ## Security
 
 - Local bridge binds strictly to `127.0.0.1` and requires a per-run random 32-byte Bearer token (`0600`).
-- Loopback self-signed HTTPS certificate trust is strictly limited to `localhost`, `127.0.0.1`, `::1`, and `*.localhost`.
+- Local self-signed HTTPS certificate trust is strictly restricted to loopback, RFC-reserved dev TLDs (`*.localhost`, `*.test`, `*.local`, `*.invalid`), and hosts explicitly opted in via `GLASSBOX_TRUSTED_HOSTS`.
 - No API keys or external telemetry inside Glassbox—your local coding agent owns all LLM calls.
 
 ---

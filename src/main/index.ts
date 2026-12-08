@@ -10,17 +10,7 @@ import { createCdpBrowserDriver } from '../browser/index.js';
 import { createWalkthroughEngine, type WalkthroughEngine } from '../core/index.js';
 import type { BrowserViewportBounds } from '../renderer/ipc-types.js';
 import { createElectronCdpAdapter } from './electron-cdp-adapter.js';
-
-function isLocalHostname(hostname: string): boolean {
-  const lower = hostname.toLowerCase();
-  return (
-    lower === 'localhost' ||
-    lower === '127.0.0.1' ||
-    lower === '::1' ||
-    lower === '[::1]' ||
-    lower.endsWith('.localhost')
-  );
-}
+import { isTrustedLocalHost } from './trusted-hosts.js';
 
 function parseNonNegativeInt(raw: string | undefined, fallback: number): number {
   if (!raw) return fallback;
@@ -57,9 +47,10 @@ async function createAppWindow(): Promise<void> {
   const partition = process.env.GLASSBOX_PARTITION || 'persist:glassbox';
   const browserSession = session.fromPartition(partition);
 
-  // Auto-trust local self-signed HTTPS certs ONLY for loopback / *.localhost origins.
+  // Auto-trust local self-signed HTTPS certs for loopback, RFC-reserved local dev TLDs
+  // (*.localhost, *.test, *.local, *.invalid), and optional GLASSBOX_TRUSTED_HOSTS.
   browserSession.setCertificateVerifyProc((request, callback) => {
-    if (isLocalHostname(request.hostname)) {
+    if (isTrustedLocalHost(request.hostname, process.env.GLASSBOX_TRUSTED_HOSTS)) {
       callback(0);
       return;
     }
