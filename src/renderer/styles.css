@@ -289,7 +289,10 @@ textarea {
   gap: 6px;
   overflow-x: auto;
   flex: 1;
+  min-width: 0;
   padding-bottom: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
 }
 
 .gb-step-pill {
@@ -628,8 +631,8 @@ textarea {
 
 .gb-diagram-canvas {
   width: 100%;
-  min-height: 220px;
-  max-height: 340px;
+  min-height: 200px;
+  max-height: 320px;
   overflow: hidden;
   border-radius: 8px;
   background: var(--bg-code);
@@ -637,6 +640,9 @@ textarea {
   padding: 8px;
   cursor: grab;
   user-select: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .gb-diagram-canvas--panning {
@@ -644,7 +650,8 @@ textarea {
 }
 
 .gb-diagram-stage {
-  display: inline-block;
+  display: block;
+  flex-shrink: 0;
   transform-origin: 0 0;
   will-change: transform;
 }

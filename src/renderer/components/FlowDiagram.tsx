@@ -150,8 +150,7 @@ export function FlowDiagram({ layout, modalOpen, onModalOpenChange }: FlowDiagra
     const activeArrowId = `gb-arrow-active-${uid}-${suffix}`;
     const idleArrowId = `gb-arrow-idle-${uid}-${suffix}`;
     const glowFilterId = `gb-glow-${uid}-${suffix}`;
-    const scaledWidth = Math.round(layout.width * zoom);
-    const scaledHeight = Math.round(layout.height * zoom);
+    const stageWidthPct = Math.round(zoom * 100);
 
     return (
       <div
@@ -164,12 +163,18 @@ export function FlowDiagram({ layout, modalOpen, onModalOpenChange }: FlowDiagra
         <div
           data-testid={`diagram-stage-${suffix}`}
           className="gb-diagram-stage"
-          style={{ transform: `translate(${pan.x}px, ${pan.y}px)` }}
+          style={{
+            width: `${stageWidthPct}%`,
+            height: inModal ? `${stageWidthPct}%` : undefined,
+            transform: `translate(${pan.x}px, ${pan.y}px)`,
+          }}
         >
         <svg
-          width={scaledWidth}
-          height={scaledHeight}
+          width="100%"
+          height={inModal ? '100%' : undefined}
           viewBox={`0 0 ${layout.width} ${layout.height}`}
+          preserveAspectRatio="xMidYMid meet"
+          style={{ display: 'block', width: '100%', height: inModal ? '100%' : 'auto' }}
           role="img"
           aria-label={layout.title ?? 'Architecture flow diagram'}
         >

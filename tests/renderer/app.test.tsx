@@ -712,4 +712,28 @@ describe('Glassbox Renderer App', () => {
     expect(pill).toHaveTextContent(/promo code/i);
     expect(pill).toHaveTextContent(/SAVE20/);
   });
+
+  it('auto-scrolls the active step pill into view in the transport bar when the step advances', async () => {
+    const initial = makeSession({ currentStepIndex: 0 });
+    const { api, emitSessionUpdate } = createFakeApi(initial);
+
+    render(<App api={api} />);
+
+    const step2Pill = await screen.findByRole('button', { name: /2\.\s*apply promo code/i });
+    const scrollIntoViewMock = vi.fn();
+    step2Pill.scrollIntoView = scrollIntoViewMock;
+
+    act(() => {
+      emitSessionUpdate({
+        ...initial,
+        currentStepIndex: 1,
+      });
+    });
+
+    await waitFor(() => {
+      expect(scrollIntoViewMock).toHaveBeenCalledWith(
+        expect.objectContaining({ inline: 'center', block: 'nearest' }),
+      );
+    });
+  });
 });

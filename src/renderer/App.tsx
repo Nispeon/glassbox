@@ -123,8 +123,11 @@ export function App({ api }: AppProps) {
           className="gb-url-form"
           onSubmit={(e) => {
             e.preventDefault();
-            if (!resolvedApi || !urlInput.trim()) return;
-            void resolvedApi.navigateBrowser(urlInput.trim());
+            const raw = urlInput.trim();
+            if (!resolvedApi || !raw) return;
+            const normalized = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(raw) ? raw : `http://${raw}`;
+            setUrlInput(normalized);
+            void resolvedApi.navigateBrowser(normalized);
           }}
         >
           <input
