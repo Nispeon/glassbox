@@ -38,5 +38,6 @@ npm test             # Full suite
 ## Security & Open-Source Hygiene
 
 - Never commit secrets, API keys, tokens, or personal filesystem paths.
+- Never push directly to `main`: all changes must go through a Pull Request.
 - Localhost bridge auth uses an ephemeral per-run random bearer token stored with `0600` permissions.
 - Loopback self-signed TLS trust in `src/main/index.ts` must remain strictly restricted to `localhost`, `127.0.0.1`, `::1`, and `*.localhost`.

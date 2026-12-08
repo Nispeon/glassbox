@@ -26,7 +26,7 @@ Instead of reading a 400-line markdown walkthrough or manually clicking through 
 > **Requires:** Node.js 20 or 22 LTS (recommended for Electron's postinstall script).
 
 ```bash
-git clone <your-repo-url> glassbox
+git clone https://github.com/Nispeon/glassbox.git
 cd glassbox
 npm install
 npm run build
