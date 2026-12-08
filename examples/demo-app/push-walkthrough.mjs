@@ -339,6 +339,9 @@ function parseToolJsonResult(result) {
   if (!textItem || typeof textItem.text !== 'string') {
     throw new Error('MCP tool returned no text content.');
   }
+  if (result?.isError) {
+    throw new Error(textItem.text);
+  }
   return JSON.parse(textItem.text);
 }
 
@@ -391,6 +394,9 @@ export async function runDemoWalkthrough(baseUrl = DEFAULT_BASE_URL) {
     command: process.execPath,
     args: [mcpCliPath],
     cwd: REPO_ROOT,
+    env: Object.fromEntries(
+      Object.entries(process.env).filter((entry) => typeof entry[1] === 'string'),
+    ),
     stderr: 'inherit',
   });
 

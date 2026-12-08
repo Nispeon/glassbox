@@ -6,7 +6,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createBridgeServer } from '../../src/bridge/http-server.js';
-import { createCliBridgeConnector } from '../../src/bridge/mcp-cli.js';
+import { buildDesktopLaunchEnv, createCliBridgeConnector } from '../../src/bridge/mcp-cli.js';
 import { createGlassboxMcpServer } from '../../src/bridge/mcp-server.js';
 import {
   generateAuthToken,
@@ -731,5 +731,56 @@ describe('mcp-server end-to-end over InMemoryTransport + localhost HTTP bridge',
     expect(text).toContain('http://localhost:4000');
     expect(text).toContain('checkout validation');
     expect(text).toContain('walkthrough_create');
+  });
+
+  it('recovers Linux display and D-Bus env vars when MCP client strips them before launching Electron', () => {
+    const fakeRunDir = mkdtempSync(path.join(tmpdir(), 'gb-run-user-'));
+    const fakeX11Dir = mkdtempSync(path.join(tmpdir(), 'gb-x11-'));
+    try {
+      writeFileSync(path.join(fakeRunDir, 'wayland-1.lock'), '');
+      writeFileSync(path.join(fakeRunDir, 'wayland-1'), '');
+      writeFileSync(path.join(fakeRunDir, 'bus'), '');
+      writeFileSync(path.join(fakeX11Dir, 'X0'), '');
+
+      const recovered = buildDesktopLaunchEnv(
+        { HOME: '/home/test', PATH: '/usr/bin' },
+        {
+          platform: 'linux',
+          uid: 1000,
+          defaultRuntimeDir: fakeRunDir,
+          x11UnixDir: fakeX11Dir,
+        },
+      );
+
+      expect(recovered.XDG_RUNTIME_DIR).toBe(fakeRunDir);
+      expect(recovered.WAYLAND_DISPLAY).toBe('wayland-1');
+      expect(recovered.ELECTRON_OZONE_PLATFORM_HINT).toBe('auto');
+      expect(recovered.DISPLAY).toBe(':0');
+      expect(recovered.DBUS_SESSION_BUS_ADDRESS).toBe(`unix:path=${path.join(fakeRunDir, 'bus')}`);
+
+      // Never overwrites explicitly provided display variables
+      const preserved = buildDesktopLaunchEnv(
+        {
+          HOME: '/home/test',
+          XDG_RUNTIME_DIR: fakeRunDir,
+          WAYLAND_DISPLAY: 'wayland-9',
+          DISPLAY: ':7',
+          ELECTRON_OZONE_PLATFORM_HINT: 'x11',
+        },
+        {
+          platform: 'linux',
+          uid: 1000,
+          defaultRuntimeDir: fakeRunDir,
+          x11UnixDir: fakeX11Dir,
+        },
+      );
+
+      expect(preserved.WAYLAND_DISPLAY).toBe('wayland-9');
+      expect(preserved.DISPLAY).toBe(':7');
+      expect(preserved.ELECTRON_OZONE_PLATFORM_HINT).toBe('x11');
+    } finally {
+      rmSync(fakeRunDir, { recursive: true, force: true });
+      rmSync(fakeX11Dir, { recursive: true, force: true });
+    }
   });
 });
