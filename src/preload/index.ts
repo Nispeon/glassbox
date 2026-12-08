@@ -1,0 +1,47 @@
+import { contextBridge, ipcRenderer } from 'electron';
+import type { ChatMessage, WalkthroughSessionState } from '../core/types.js';
+import type { BrowserViewportBounds, GlassboxApi } from '../renderer/ipc-types.js';
+
+const api: GlassboxApi = {
+  getActiveSession: () => ipcRenderer.invoke('glassbox:get-active-session'),
+
+  onSessionUpdate: (cb: (state: WalkthroughSessionState) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, state: WalkthroughSessionState) => {
+      cb(state);
+    };
+    ipcRenderer.on('glassbox:session-update', listener);
+    return () => {
+      ipcRenderer.removeListener('glassbox:session-update', listener);
+    };
+  },
+
+  runNextStep: (sessionId: string) => ipcRenderer.invoke('glassbox:run-next-step', sessionId),
+
+  runStep: (sessionId: string, index: number) =>
+    ipcRenderer.invoke('glassbox:run-step', sessionId, index),
+
+  replayFromStart: (sessionId: string, opts?: { resetBrowserSession?: boolean }) =>
+    ipcRenderer.invoke('glassbox:replay-from-start', sessionId, opts),
+
+  selectSnapshot: (sessionId: string, stepIndex: number) =>
+    ipcRenderer.invoke('glassbox:select-snapshot', sessionId, stepIndex),
+
+  returnToLive: (sessionId: string) => ipcRenderer.invoke('glassbox:return-to-live', sessionId),
+
+  postUserMessage: (sessionId: string, text: string): Promise<ChatMessage> =>
+    ipcRenderer.invoke('glassbox:post-user-message', sessionId, text),
+
+  sendStepErrorToAgent: (sessionId: string, stepIndex: number): Promise<ChatMessage> =>
+    ipcRenderer.invoke('glassbox:send-step-error', sessionId, stepIndex),
+
+  endSession: (sessionId: string) => ipcRenderer.invoke('glassbox:end-session', sessionId),
+
+  resetBrowserSession: () => ipcRenderer.invoke('glassbox:reset-browser-session'),
+
+  navigateBrowser: (url: string) => ipcRenderer.invoke('glassbox:navigate-browser', url),
+
+  setBrowserBounds: (bounds: BrowserViewportBounds) =>
+    ipcRenderer.invoke('glassbox:set-browser-bounds', bounds),
+};
+
+contextBridge.exposeInMainWorld('glassbox', api);

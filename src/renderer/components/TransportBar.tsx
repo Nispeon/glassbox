@@ -1,0 +1,91 @@
+import type { WalkthroughSessionState } from '../../core/types.js';
+
+export interface TransportBarProps {
+  session: WalkthroughSessionState;
+  onSelectSnapshot: (stepIndex: number) => void;
+  onReturnToLive: () => void;
+  onRunNextStep: () => void;
+  onReplayFromStart: () => void;
+}
+
+export function TransportBar({
+  session,
+  onSelectSnapshot,
+  onReturnToLive,
+  onRunNextStep,
+  onReplayFromStart,
+}: TransportBarProps) {
+  const isRunning = session.steps.some((step) => step.status === 'running');
+  const canRunNext = !isRunning && session.currentStepIndex < session.steps.length - 1;
+  const canReplay = !isRunning && session.steps.length > 0;
+
+  return (
+    <div className="gb-transport">
+      <div className="gb-step-pills" role="list" aria-label="Walkthrough steps">
+        {session.steps.map((step, index) => {
+          const isViewingSnapshot = session.viewingSnapshotIndex === index;
+          const isCurrentLive =
+            session.viewingSnapshotIndex === null && session.currentStepIndex === index;
+          const isLiveStepWhileViewingSnapshot =
+            session.viewingSnapshotIndex !== null && session.currentStepIndex === index;
+          const canClick =
+            step.snapshot !== undefined || index === session.currentStepIndex;
+
+          const pillClass = [
+            'gb-step-pill',
+            isCurrentLive ? 'gb-step-pill--active' : '',
+            isViewingSnapshot ? 'gb-step-pill--snapshot' : '',
+          ]
+            .filter(Boolean)
+            .join(' ');
+
+          return (
+            <button
+              key={step.spec.id}
+              type="button"
+              className={pillClass}
+              disabled={!canClick}
+              aria-current={isViewingSnapshot || isCurrentLive ? 'step' : undefined}
+              onClick={() => {
+                if (isLiveStepWhileViewingSnapshot || isCurrentLive) {
+                  onReturnToLive();
+                  return;
+                }
+                if (step.snapshot !== undefined) {
+                  onSelectSnapshot(index);
+                }
+              }}
+            >
+              <span
+                className={`gb-step-dot gb-step-dot--${step.status}`}
+                aria-hidden="true"
+              />
+              <span>
+                {index + 1}. {step.spec.title}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="gb-transport-actions">
+        <button
+          type="button"
+          className="gb-btn gb-btn--sm gb-btn--primary"
+          disabled={!canRunNext}
+          onClick={onRunNextStep}
+        >
+          Run next step
+        </button>
+        <button
+          type="button"
+          className="gb-btn gb-btn--sm"
+          disabled={!canReplay}
+          onClick={onReplayFromStart}
+        >
+          Replay from Step 1
+        </button>
+      </div>
+    </div>
+  );
+}

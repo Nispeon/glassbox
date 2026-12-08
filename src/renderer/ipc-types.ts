@@ -1,0 +1,34 @@
+import type { ChatMessage, WalkthroughSessionState } from '../core/types.js';
+
+export interface BrowserViewportBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  visible: boolean;
+}
+
+export interface GlassboxApi {
+  getActiveSession(): Promise<WalkthroughSessionState | null>;
+  onSessionUpdate(cb: (state: WalkthroughSessionState) => void): () => void;
+  runNextStep(sessionId: string): Promise<WalkthroughSessionState>;
+  runStep(sessionId: string, index: number): Promise<WalkthroughSessionState>;
+  replayFromStart(
+    sessionId: string,
+    opts?: { resetBrowserSession?: boolean },
+  ): Promise<WalkthroughSessionState>;
+  selectSnapshot(sessionId: string, stepIndex: number): Promise<WalkthroughSessionState>;
+  returnToLive(sessionId: string): Promise<WalkthroughSessionState>;
+  postUserMessage(sessionId: string, text: string): Promise<ChatMessage>;
+  sendStepErrorToAgent(sessionId: string, stepIndex: number): Promise<ChatMessage>;
+  endSession(sessionId: string): Promise<WalkthroughSessionState>;
+  resetBrowserSession(): Promise<void>;
+  navigateBrowser(url: string): Promise<void>;
+  setBrowserBounds(bounds: BrowserViewportBounds): Promise<void>;
+}
+
+declare global {
+  interface Window {
+    glassbox?: GlassboxApi;
+  }
+}

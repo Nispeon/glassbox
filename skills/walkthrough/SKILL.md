@@ -1,0 +1,48 @@
+---
+name: walkthrough
+description: Create an interactive visual PR walkthrough in Glassbox so the user can step through UI changes, inspect animated backend flow diagrams and network traffic, and chat live without reading long markdown walls.
+---
+
+# Glassbox PR Walkthrough
+
+Use this skill whenever the user asks to **walk through a PR**, **demo changes visually**, or **review a feature step by step** in Glassbox.
+
+## Goal
+
+Give a product-minded, visual developer a crisp, step-by-step live browser tour of what changed—both visually in the UI and under the hood in the backend—without dumping walls of text.
+
+## Workflow
+
+1. **Understand the change & running app**
+   - Inspect the current branch diff (`git diff main...HEAD` or staged/unstaged changes) to identify:
+     - Every user-visible flow changed or added.
+     - The backend endpoints, services, database tables, or external calls hit at each step.
+     - The exact file + line ranges (`fileRef` / `codePointers`) worth linking.
+   - Determine the local app URL (e.g., `http://localhost:3000`). If the app isn't running yet, ask or start the dev server first.
+
+2. **Design a tight, visual step plan (3–8 steps)**
+   - Keep each step's `headline` to **1–2 punchy sentences** (what happens on screen + what happens in the backend).
+   - Put deeper reasoning in `explanation` (it stays collapsed by default until the user unfurls it).
+   - Prefer resilient semantic locators (`role` + `name`, `label`, `placeholder`, `testId`, `text`) over brittle CSS paths.
+   - Author a **PR-wide animated flow diagram** (`diagram`) using the 5 layers (`browser`, `api`, `service`, `db`, `external`), with concise `note` and `fileRef` on key nodes, and set each step's `activePath` (`activeNodes`, `activeEdges`) so the active backend path animates at every step.
+   - Attach a step-specific `diagram` when a single step introduces a complex sub-flow.
+
+3. **Push the walkthrough to Glassbox**
+   - Call `walkthrough_create` with the plan. Glassbox will auto-launch if not open yet.
+
+4. **Stay connected in the interactive chat loop**
+   - Immediately call `walkthrough_await_user` to listen for questions, off-script requests, or step-failure reports.
+   - When `walkthrough_await_user` returns:
+     - **`status: "message"`**: Read the user's message and the attached `context` (active step, URL, captured network/WebSocket/console logs, errors).
+       - If they ask a question, inspect the codebase if needed and answer concisely via `walkthrough_reply`.
+       - If they ask to test an edge case off-script, use `browser_click` / `browser_fill` / `browser_navigate` / `browser_highlight` / `browser_snapshot`, then explain what happened via `walkthrough_reply`.
+       - If a step failed or they want a new/updated step or diagram, patch the live walkthrough via `walkthrough_edit_plan` or `diagram_update`, then reply via `walkthrough_reply`.
+       - Then call `walkthrough_await_user` again to keep listening.
+     - **`status: "still_waiting"`**: The user is still inspecting—quietly call `walkthrough_await_user` again.
+     - **`status: "idle_paused"`** or **`status: "ended"`**: Exit the loop cleanly and let the user know the walkthrough is paused/ended (and they can ask you to reconnect anytime).
+
+## Writing Great Walkthroughs
+
+- **Show, don't essay:** Headlines should take 3 seconds to read. Let the live browser, spotlight, animated diagram, and captured network payloads carry the weight.
+- **One meaningful beat per step:** Don't split filling 5 form fields into 5 boring steps unless each triggers distinct backend behavior; group simple setup or highlight the submit/state-change beats clearly.
+- **Link real code:** Populate `codePointers` with actual `file`, `lines`, and short `summary` from the PR diff so the user can verify backend logic in one click.

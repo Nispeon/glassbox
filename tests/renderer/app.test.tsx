@@ -1,0 +1,621 @@
+// @vitest-environment jsdom
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import type { WalkthroughPlan, WalkthroughSessionState } from '../../src/core/types.js';
+import type { GlassboxApi } from '../../src/renderer/ipc-types.js';
+import { App } from '../../src/renderer/App.js';
+
+function makePlan(): WalkthroughPlan {
+  return {
+    title: 'Add checkout promo validation',
+    summary: 'Validates promo codes server-side and updates the order summary.',
+    baseUrl: 'http://localhost:3000',
+    diagram: {
+      title: 'Checkout Flow',
+      nodes: [
+        {
+          id: 'ui',
+          label: 'Checkout Form',
+          layer: 'browser',
+          note: 'Submits promo code via fetch',
+          fileRef: 'src/web/CheckoutForm.tsx:42',
+        },
+        {
+          id: 'api',
+          label: 'POST /api/promo',
+          layer: 'api',
+          note: 'Validates coupon format & auth',
+          fileRef: 'src/server/routes/promo.ts:18',
+        },
+        {
+          id: 'db',
+          label: 'Promo Table',
+          layer: 'db',
+          note: 'Checks expiration & usage limits',
+          fileRef: 'src/server/db/promos.ts:55',
+        },
+      ],
+      edges: [
+        { id: 'e1', from: 'ui', to: 'api', label: 'POST /api/promo' },
+        { id: 'e2', from: 'api', to: 'db', label: 'SELECT promo' },
+      ],
+    },
+    steps: [
+      {
+        id: 'step-1',
+        title: 'Open checkout page',
+        headline: 'Navigates to the checkout page and loads cart totals.',
+        action: { type: 'goto', url: '/checkout' },
+        explanation:
+          'We start on the checkout route so the cart context hydrates before applying any promo code.',
+        backendSummary: 'Fetches initial cart pricing from the session endpoint.',
+        codePointers: [
+          {
+            file: 'src/web/CheckoutPage.tsx',
+            lines: '12-28',
+            summary: 'Hydrates cart state on mount',
+            snippet: 'const cart = await fetchCart();',
+          },
+        ],
+        activePath: {
+          activeNodes: ['ui', 'api'],
+          activeEdges: ['e1'],
+        },
+      },
+      {
+        id: 'step-2',
+        title: 'Apply promo code',
+        headline: 'Submits SAVE20 and updates the discounted total.',
+        action: {
+          type: 'fill',
+          locator: { by: 'label', label: 'Promo code' },
+          value: 'SAVE20',
+        },
+        explanation:
+          'The promo endpoint validates expiration dates and atomically reserves a redemption.',
+        backendSummary: 'Calls POST /api/promo and queries the Promo Table.',
+        codePointers: [
+          {
+            file: 'src/server/routes/promo.ts',
+            lines: '18-44',
+            summary: 'Validates promo code and returns discount cents',
+            snippet: 'const promo = await db.findPromo(code);',
+          },
+        ],
+        activePath: {
+          activeNodes: ['ui', 'api', 'db'],
+          activeEdges: ['e1', 'e2'],
+        },
+      },
+    ],
+  };
+}
+
+function makeSession(overrides: Partial<WalkthroughSessionState> = {}): WalkthroughSessionState {
+  const plan = makePlan();
+  return {
+    sessionId: 'sess-1',
+    plan,
+    steps: plan.steps.map((spec) => ({
+      spec,
+      status: 'pending',
+    })),
+    currentStepIndex: -1,
+    viewingSnapshotIndex: null,
+    agentState: 'connected',
+    chat: [],
+    liveUrl: plan.baseUrl,
+    createdAt: 1_700_000_000_000,
+    updatedAt: 1_700_000_000_000,
+    ...overrides,
+  };
+}
+
+function createFakeApi(initialSession: WalkthroughSessionState | null = null) {
+  let updateListener: ((state: WalkthroughSessionState) => void) | null = null;
+
+  const api: GlassboxApi = {
+    getActiveSession: vi.fn(async () => initialSession),
+    onSessionUpdate: vi.fn((cb) => {
+      updateListener = cb;
+      return () => {
+        if (updateListener === cb) updateListener = null;
+      };
+    }),
+    runNextStep: vi.fn(async () => {
+      throw new Error('runNextStep not stubbed');
+    }),
+    runStep: vi.fn(async () => {
+      throw new Error('runStep not stubbed');
+    }),
+    replayFromStart: vi.fn(async () => {
+      throw new Error('replayFromStart not stubbed');
+    }),
+    selectSnapshot: vi.fn(async () => {
+      throw new Error('selectSnapshot not stubbed');
+    }),
+    returnToLive: vi.fn(async () => {
+      throw new Error('returnToLive not stubbed');
+    }),
+    postUserMessage: vi.fn(async () => {
+      throw new Error('postUserMessage not stubbed');
+    }),
+    sendStepErrorToAgent: vi.fn(async () => {
+      throw new Error('sendStepErrorToAgent not stubbed');
+    }),
+    endSession: vi.fn(async () => {
+      throw new Error('endSession not stubbed');
+    }),
+    resetBrowserSession: vi.fn(async () => undefined),
+    navigateBrowser: vi.fn(async () => undefined),
+    setBrowserBounds: vi.fn(async () => undefined),
+  };
+
+  return {
+    api,
+    emitSessionUpdate(next: WalkthroughSessionState) {
+      updateListener?.(next);
+    },
+  };
+}
+
+describe('Glassbox Renderer App', () => {
+  it('renders an empty state explaining MCP setup and hides the live browser when no walkthrough is active', async () => {
+    const { api } = createFakeApi(null);
+    render(<App api={api} />);
+
+    expect(await screen.findByText(/no active walkthrough/i)).toBeInTheDocument();
+    expect(screen.getByText(/connect your coding agent via mcp/i)).toBeInTheDocument();
+
+    const viewport = screen.getByTestId('browser-viewport');
+    expect(viewport).toBeInTheDocument();
+
+    await waitFor(() => {
+      expect(api.setBrowserBounds).toHaveBeenCalledWith(
+        expect.objectContaining({ visible: false }),
+      );
+    });
+  });
+
+  it('displays step headline while keeping Written Explanation collapsed by default, and unfurls on click', async () => {
+    const user = userEvent.setup();
+    const session = makeSession();
+    const { api } = createFakeApi(session);
+
+    render(<App api={api} />);
+
+    expect(
+      await screen.findByText('Navigates to the checkout page and loads cart totals.'),
+    ).toBeInTheDocument();
+
+    const explanationBtn = screen.getByRole('button', { name: /written explanation/i });
+    expect(explanationBtn).toHaveAttribute('aria-expanded', 'false');
+    expect(
+      screen.queryByText(/we start on the checkout route/i),
+    ).not.toBeInTheDocument();
+
+    await user.click(explanationBtn);
+    expect(explanationBtn).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText(/we start on the checkout route/i)).toBeInTheDocument();
+  });
+
+  it('unfurls Backend & Network drawer, shows captured requests, expands payloads, and shows code pointers', async () => {
+    const user = userEvent.setup();
+    const base = makeSession();
+    base.currentStepIndex = 1;
+    base.steps[1] = {
+      spec: base.plan.steps[1]!,
+      status: 'paused',
+      snapshot: {
+        stepId: 'step-2',
+        stepIndex: 1,
+        url: 'http://localhost:3000/checkout',
+        network: [
+          {
+            id: 'req-1',
+            method: 'POST',
+            url: 'http://localhost:3000/api/promo',
+            resourceType: 'fetch',
+            status: 200,
+            durationMs: 42,
+            requestBody: '{"code":"SAVE20"}',
+            responseBody: '{"discountCents":2000,"valid":true}',
+            timestamp: 1_700_000_000_500,
+          },
+        ],
+        webSockets: [
+          {
+            id: 'ws-1',
+            url: 'ws://localhost:3000/events',
+            direction: 'received',
+            payload: '{"type":"cart_updated"}',
+            timestamp: 1_700_000_000_600,
+          },
+        ],
+        consoleLogs: [
+          {
+            level: 'info',
+            text: 'Applied promo SAVE20',
+            timestamp: 1_700_000_000_700,
+          },
+        ],
+        capturedAt: 1_700_000_000_800,
+      },
+    };
+
+    const { api } = createFakeApi(base);
+    render(<App api={api} />);
+
+    const networkBtn = await screen.findByRole('button', { name: /backend & network/i });
+    expect(networkBtn).toHaveAttribute('aria-expanded', 'false');
+
+    await user.click(networkBtn);
+    expect(networkBtn).toHaveAttribute('aria-expanded', 'true');
+
+    expect(
+      screen.getByText(/calls post \/api\/promo and queries the promo table/i),
+    ).toBeInTheDocument();
+
+    const requestRow = screen.getByRole('button', {
+      name: /POST 200 http:\/\/localhost:3000\/api\/promo/i,
+    });
+    expect(screen.getByText('200')).toBeInTheDocument();
+    expect(screen.getByText('42ms')).toBeInTheDocument();
+
+    expect(screen.queryByText(/"discountCents": 2000/)).not.toBeInTheDocument();
+    await user.click(requestRow);
+
+    expect(screen.getByText(/"code": "SAVE20"/)).toBeInTheDocument();
+    expect(screen.getByText(/"discountCents": 2000/)).toBeInTheDocument();
+
+    expect(screen.getByText(/ws:\/\/localhost:3000\/events/i)).toBeInTheDocument();
+    expect(screen.getByText(/applied promo save20/i)).toBeInTheDocument();
+    expect(screen.getByText(/src\/server\/routes\/promo\.ts/i)).toBeInTheDocument();
+    expect(screen.getByText(/const promo = await db\.findPromo\(code\);/)).toBeInTheDocument();
+  });
+
+  it('renders Animated Flow Diagram open by default, shows node details on click, and toggles browser visibility for Expand diagram modal', async () => {
+    const user = userEvent.setup();
+    const session = makeSession({ currentStepIndex: 0 });
+    const { api } = createFakeApi(session);
+
+    render(<App api={api} />);
+
+    const diagramBtn = await screen.findByRole('button', { name: /animated flow diagram/i });
+    expect(diagramBtn).toHaveAttribute('aria-expanded', 'true');
+
+    await waitFor(() => {
+      expect(api.setBrowserBounds).toHaveBeenLastCalledWith(
+        expect.objectContaining({ visible: true }),
+      );
+    });
+
+    // Active animated edge is present (step-1 activePath has e1 animated)
+    const animatedEdges = document.querySelectorAll('[data-animated="true"]');
+    expect(animatedEdges.length).toBeGreaterThanOrEqual(1);
+
+    // Clicking a node reveals its note and fileRef
+    const uiNode = screen.getByRole('button', { name: /checkout form/i });
+    await user.click(uiNode);
+
+    expect(screen.getByText('Submits promo code via fetch')).toBeInTheDocument();
+    expect(screen.getByText('src/web/CheckoutForm.tsx:42')).toBeInTheDocument();
+
+    // Expand diagram modal hides native browser and restores on close
+    const expandBtn = screen.getByRole('button', { name: /expand diagram/i });
+    await user.click(expandBtn);
+
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(api.setBrowserBounds).toHaveBeenLastCalledWith(
+        expect.objectContaining({ visible: false }),
+      );
+    });
+
+    const closeBtn = screen.getByRole('button', { name: /close diagram/i });
+    await user.click(closeBtn);
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(api.setBrowserBounds).toHaveBeenLastCalledWith(
+        expect.objectContaining({ visible: true }),
+      );
+    });
+  });
+
+  it('triggers selectSnapshot from step pills, shows snapshot banner & screenshot while hiding live browser, and returns to live', async () => {
+    const user = userEvent.setup();
+    const initial = makeSession({ currentStepIndex: 1 });
+    initial.steps[0] = {
+      spec: initial.plan.steps[0]!,
+      status: 'paused',
+      snapshot: {
+        stepId: 'step-1',
+        stepIndex: 0,
+        url: 'http://localhost:3000/checkout',
+        screenshotDataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+        network: [],
+        webSockets: [],
+        consoleLogs: [],
+        capturedAt: 1_700_000_000_200,
+      },
+    };
+    initial.steps[1] = {
+      spec: initial.plan.steps[1]!,
+      status: 'paused',
+      snapshot: {
+        stepId: 'step-2',
+        stepIndex: 1,
+        url: 'http://localhost:3000/checkout?promo=SAVE20',
+        network: [],
+        webSockets: [],
+        consoleLogs: [],
+        capturedAt: 1_700_000_000_500,
+      },
+    };
+
+    const { api } = createFakeApi(initial);
+    vi.mocked(api.selectSnapshot).mockImplementation(async (_sid, idx) => ({
+      ...initial,
+      viewingSnapshotIndex: idx,
+    }));
+    vi.mocked(api.returnToLive).mockImplementation(async () => ({
+      ...initial,
+      viewingSnapshotIndex: null,
+    }));
+
+    render(<App api={api} />);
+
+    const step1Pill = await screen.findByRole('button', { name: /1.*open checkout page/i });
+    await user.click(step1Pill);
+
+    expect(api.selectSnapshot).toHaveBeenCalledWith('sess-1', 0);
+    expect(await screen.findByText('Viewing Step 1 snapshot')).toBeInTheDocument();
+
+    const screenshotImg = screen.getByRole('img', { name: /step 1 snapshot/i });
+    expect(screenshotImg).toHaveAttribute('src', initial.steps[0]!.snapshot!.screenshotDataUrl);
+
+    await waitFor(() => {
+      expect(api.setBrowserBounds).toHaveBeenLastCalledWith(
+        expect.objectContaining({ visible: false }),
+      );
+    });
+
+    const returnBtn = screen.getByRole('button', { name: /return to live/i });
+    await user.click(returnBtn);
+
+    expect(api.returnToLive).toHaveBeenCalledWith('sess-1');
+    await waitFor(() => {
+      expect(screen.queryByText('Viewing Step 1 snapshot')).not.toBeInTheDocument();
+      expect(api.setBrowserBounds).toHaveBeenLastCalledWith(
+        expect.objectContaining({ visible: true }),
+      );
+    });
+  });
+
+  it('displays failed step error alert and calls sendStepErrorToAgent when clicking Send error to agent', async () => {
+    const user = userEvent.setup();
+    const session = makeSession({ currentStepIndex: 1 });
+    session.steps[1] = {
+      spec: session.plan.steps[1]!,
+      status: 'failed',
+      error: 'Timeout waiting for [label="Promo code"]',
+    };
+
+    const { api } = createFakeApi(session);
+    vi.mocked(api.sendStepErrorToAgent).mockResolvedValue({
+      id: 'msg-err-1',
+      sender: 'user',
+      text: 'Step 2 failed: Timeout waiting for [label="Promo code"]',
+      stepIndex: 1,
+      timestamp: 1_700_000_001_000,
+    });
+
+    render(<App api={api} />);
+
+    expect(
+      await screen.findByText('Timeout waiting for [label="Promo code"]'),
+    ).toBeInTheDocument();
+
+    const sendErrBtn = screen.getByRole('button', { name: /send error to agent/i });
+    await user.click(sendErrBtn);
+
+    expect(api.sendStepErrorToAgent).toHaveBeenCalledWith('sess-1', 1);
+  });
+
+  it('calls boundary API for Run next step, Replay from Step 1, Reset session, End walkthrough, and Go URL', async () => {
+    const user = userEvent.setup();
+    const session = makeSession({ currentStepIndex: 0, agentState: 'waiting' });
+    session.steps[0] = {
+      spec: session.plan.steps[0]!,
+      status: 'paused',
+      snapshot: {
+        stepId: 'step-1',
+        stepIndex: 0,
+        url: 'http://localhost:3000/checkout',
+        network: [],
+        webSockets: [],
+        consoleLogs: [],
+        capturedAt: 1_700_000_000_200,
+      },
+    };
+
+    const { api } = createFakeApi(session);
+    vi.mocked(api.runNextStep).mockResolvedValue({ ...session, currentStepIndex: 1 });
+    vi.mocked(api.replayFromStart).mockResolvedValue({ ...session, currentStepIndex: 0 });
+    vi.mocked(api.endSession).mockResolvedValue({ ...session, agentState: 'ended' });
+
+    render(<App api={api} />);
+
+    expect(await screen.findByText('Listening')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /run next step/i }));
+    expect(api.runNextStep).toHaveBeenCalledWith('sess-1');
+
+    await user.click(screen.getByRole('button', { name: /replay from step 1/i }));
+    expect(api.replayFromStart).toHaveBeenCalledWith('sess-1');
+
+    await user.click(screen.getByRole('button', { name: /reset session/i }));
+    expect(api.resetBrowserSession).toHaveBeenCalledTimes(1);
+
+    const urlInput = screen.getByRole('textbox', { name: /browser url/i });
+    await user.clear(urlInput);
+    await user.type(urlInput, 'http://localhost:3000/cart');
+    await user.click(screen.getByRole('button', { name: /^go$/i }));
+    expect(api.navigateBrowser).toHaveBeenCalledWith('http://localhost:3000/cart');
+
+    await user.click(screen.getByRole('button', { name: /end walkthrough/i }));
+    expect(api.endSession).toHaveBeenCalledWith('sess-1');
+    expect(await screen.findByText('Ended')).toBeInTheDocument();
+  });
+
+  it('sends chat messages via postUserMessage and renders incoming agent replies from onSessionUpdate', async () => {
+    const user = userEvent.setup();
+    const session = makeSession({ currentStepIndex: 0 });
+    const { api, emitSessionUpdate } = createFakeApi(session);
+
+    const userMsg = {
+      id: 'chat-1',
+      sender: 'user' as const,
+      text: 'Why did we bypass the cache here?',
+      stepIndex: 0,
+      timestamp: 1_700_000_002_000,
+    };
+
+    vi.mocked(api.postUserMessage).mockResolvedValue(userMsg);
+
+    render(<App api={api} />);
+
+    const chatInput = await screen.findByRole('textbox', { name: /message agent/i });
+    await user.type(chatInput, 'Why did we bypass the cache here?{Enter}');
+
+    expect(api.postUserMessage).toHaveBeenCalledWith(
+      'sess-1',
+      'Why did we bypass the cache here?',
+    );
+    expect(
+      await screen.findByText('Why did we bypass the cache here?'),
+    ).toBeInTheDocument();
+    expect(chatInput).toHaveValue('');
+
+    // Simulate incoming agent reply pushed via onSessionUpdate
+    act(() => {
+      emitSessionUpdate({
+        ...session,
+        chat: [
+          userMsg,
+          {
+            id: 'chat-2',
+            sender: 'agent',
+            text: 'Because promo redemptions require an atomic DB transaction.',
+            stepIndex: 0,
+            timestamp: 1_700_000_003_000,
+          },
+        ],
+      });
+    });
+
+    expect(
+      await screen.findByText('Because promo redemptions require an atomic DB transaction.'),
+    ).toBeInTheDocument();
+    // Should not duplicate user message when onSessionUpdate echoes it
+    expect(screen.getAllByText('Why did we bypass the cache here?')).toHaveLength(1);
+  });
+
+  it('returns to live when clicking the current live step pill while reviewing a snapshot', async () => {
+    const user = userEvent.setup();
+    const session = makeSession({
+      currentStepIndex: 1,
+      viewingSnapshotIndex: 0,
+    });
+    session.steps[0] = {
+      spec: session.plan.steps[0]!,
+      status: 'paused',
+      snapshot: {
+        stepId: 'step-1',
+        stepIndex: 0,
+        url: 'http://localhost:3000/checkout',
+        network: [],
+        webSockets: [],
+        consoleLogs: [],
+        capturedAt: 1_700_000_000_200,
+      },
+    };
+    session.steps[1] = {
+      spec: session.plan.steps[1]!,
+      status: 'paused',
+      snapshot: {
+        stepId: 'step-2',
+        stepIndex: 1,
+        url: 'http://localhost:3000/checkout?promo=SAVE20',
+        network: [],
+        webSockets: [],
+        consoleLogs: [],
+        capturedAt: 1_700_000_000_500,
+      },
+    };
+
+    const { api } = createFakeApi(session);
+    vi.mocked(api.returnToLive).mockResolvedValue({
+      ...session,
+      viewingSnapshotIndex: null,
+    });
+
+    render(<App api={api} />);
+
+    const liveStepPill = await screen.findByRole('button', { name: /2.*apply promo code/i });
+    await user.click(liveStepPill);
+
+    expect(api.returnToLive).toHaveBeenCalledWith('sess-1');
+  });
+
+  it('supports diagram zoom controls, resizable split divider, and snapshot fallback without screenshot', async () => {
+    const user = userEvent.setup();
+    const session = makeSession({
+      currentStepIndex: 1,
+      viewingSnapshotIndex: 0,
+    });
+    session.steps[0] = {
+      spec: session.plan.steps[0]!,
+      status: 'paused',
+      snapshot: {
+        stepId: 'step-1',
+        stepIndex: 0,
+        url: 'http://localhost:3000/checkout',
+        domSummary: 'Cart total: $100',
+        network: [],
+        webSockets: [],
+        consoleLogs: [],
+        capturedAt: 1_700_000_000_200,
+      },
+    };
+
+    const { api } = createFakeApi(session);
+    render(<App api={api} />);
+
+    expect(await screen.findByText('Viewing Step 1 snapshot')).toBeInTheDocument();
+    expect(screen.getByText('Cart total: $100')).toBeInTheDocument();
+
+    // Zoom controls
+    expect(screen.getByText('100%')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /zoom in/i }));
+    expect(screen.getByText('120%')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /zoom out/i }));
+    expect(screen.getByText('100%')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /zoom in/i }));
+    await user.click(screen.getByRole('button', { name: /reset zoom/i }));
+    expect(screen.getByText('100%')).toBeInTheDocument();
+
+    // Resizable divider adjusts left pane width
+    const divider = screen.getByRole('separator', { name: /resize panes/i });
+    const leftPane = screen.getByTestId('browser-viewport').parentElement!;
+    expect(leftPane).toHaveStyle({ width: '65%' });
+
+    fireEvent.mouseDown(divider, { clientX: 600 });
+    fireEvent.mouseMove(window, { clientX: 720 });
+    fireEvent.mouseUp(window);
+
+    expect(leftPane.style.width).not.toBe('65%');
+  });
+});

@@ -1,0 +1,148 @@
+# Glassbox
+
+**Interactive visual PR walkthrough player for AI-assisted web development.**
+
+Glassbox pairs a native embedded Chromium browser with step-by-step playback, auto-captured backend network/WebSocket traffic, step-synced animated architecture diagrams, and a **harness-agnostic MCP chat**—so you can test and understand what your coding agents built without reading walls of markdown.
+
+Works with **Claude Code**, **OpenCode**, **Antigravity**, **Codex**, or any MCP-compatible agent.
+
+---
+
+## Why Glassbox?
+
+When AI coding agents write most of the code, reviewing a PR shifts from reading every class to **testing the live product** and **verifying how frontend actions map to backend behavior**.
+
+Instead of reading a 400-line markdown walkthrough or manually clicking through staging:
+
+1. Your coding agent inspects the PR diff and pushes a structured walkthrough into Glassbox over MCP.
+2. Glassbox runs each step inside a real Chromium view with an on-page spotlight and **pauses after every step**.
+3. At each pause you see a 1–2 sentence headline, a **step-synced animated flow diagram**, auto-captured **HTTP/GraphQL/WebSocket payloads**, and clickable **PR code pointers**—while longer written explanations stay collapsed until you want them.
+4. You can chat directly with the exact agent that built the PR right beside the browser: ask why an endpoint returned `201`, ask it to test an edge case live, or ask it to edit the walkthrough plan on the fly.
+
+---
+
+## Quick Start
+
+> **Requires:** Node.js 20 or 22 LTS (recommended for Electron's postinstall script).
+
+```bash
+git clone <your-repo-url> glassbox
+cd glassbox
+npm install
+npm run build
+npm start
+```
+
+For local development with Vite hot reload:
+
+```bash
+npm run dev
+```
+
+---
+
+## Teaching Your AI Agents to Use Glassbox (MCP + Skill)
+
+Glassbox teaches agents in **two complementary layers**:
+
+1. **Built into the MCP server (zero extra setup):** When any agent connects to `glassbox-mcp`, the MCP protocol automatically delivers:
+   - Server-level `instructions` explaining the full `walkthrough_create` → `walkthrough_await_user` → `walkthrough_reply` loop.
+   - Strict Zod schemas and descriptions for all 14 tools.
+   - A built-in `pr-walkthrough` MCP prompt.
+2. **Optional companion skill ([`skills/walkthrough/SKILL.md`](./skills/walkthrough/SKILL.md)):** Adds richer workflow guidance (how to turn a `git diff` into 3–8 visual beats, choose semantic locators, link `codePointers`, and craft clean layered diagrams).
+
+### 1. Register the MCP server
+
+Build once (`npm run build`), then register `dist/mcp/cli.mjs` in your agent harness:
+
+**Claude Code (`claude mcp add`):**
+```bash
+claude mcp add --scope user glassbox -- node /absolute/path/to/glassbox/dist/mcp/cli.mjs
+```
+
+**Antigravity (`~/.gemini/config/mcp_config.json`) / Cursor / Claude Desktop:**
+```json
+{
+  "mcpServers": {
+    "glassbox": {
+      "command": "node",
+      "args": ["/absolute/path/to/glassbox/dist/mcp/cli.mjs"]
+    }
+  }
+}
+```
+
+**OpenCode (`~/.config/opencode/opencode.json`):**
+```json
+{
+  "mcp": {
+    "servers": {
+      "glassbox": {
+        "type": "local",
+        "command": ["node", "/absolute/path/to/glassbox/dist/mcp/cli.mjs"],
+        "enabled": true
+      }
+    }
+  }
+}
+```
+
+When your agent calls `walkthrough_create`, the MCP bridge **automatically launches Glassbox** if it isn't open yet and authenticates over `127.0.0.1` using an ephemeral per-run bearer token stored with `0600` permissions in your OS temp directory.
+
+### 2. Install the companion `/walkthrough` skill (recommended)
+
+Copy or symlink `skills/walkthrough` into your agent skills directory:
+
+```bash
+# Shared OpenCode / Antigravity / agent skills directory
+ln -s /absolute/path/to/glassbox/skills/walkthrough ~/.agents/skills/walkthrough
+
+# Claude Code skills directory
+ln -s /absolute/path/to/glassbox/skills/walkthrough ~/.claude/skills/walkthrough
+```
+
+Then just ask your agent: *"Walk me through this PR in Glassbox against http://localhost:3000"*.
+
+---
+
+## MCP Tools & Prompts
+
+| Name | Type | Purpose |
+| --- | --- | --- |
+| `pr-walkthrough` | Prompt | Guided prompt to turn the current branch diff into a Glassbox walkthrough |
+| `walkthrough_create` | Tool | Create and open a structured walkthrough plan + animated diagram |
+| `walkthrough_edit_plan` | Tool | Add, update, reorder, or remove steps, explanations, or diagrams mid-session |
+| `walkthrough_run_next_step` | Tool | Advance to the next step programmatically |
+| `walkthrough_reply` | Tool | Send a text message into the Glassbox chat panel |
+| `walkthrough_await_user` | Tool | Listen for user chat messages (with MCP progress heartbeats & safe timeout) |
+| `walkthrough_end` | Tool | End the active walkthrough session |
+| `diagram_update` | Tool | Update the PR-wide or step-specific animated flow diagram |
+| `browser_navigate` / `browser_click` / `browser_fill` / `browser_select` / `browser_press` / `browser_highlight` / `browser_snapshot` | Tool | Live off-script browser inspection and control |
+
+---
+
+## Testing
+
+Glassbox is built with seam-based TDD across 6 integration seams:
+
+```bash
+npm run typecheck     # Strict TypeScript check
+npm run test:unit     # Core engine, diagram layout, MCP/HTTP bridge, React UI
+npm run test:browser  # Real headless Chromium CDP driver against local HTTP/WS fixture
+npm run test:e2e      # Build + live Electron app E2E smoke test
+npm test              # Full suite
+```
+
+---
+
+## Security
+
+- Local bridge binds strictly to `127.0.0.1` and requires a per-run random 32-byte Bearer token (`0600`).
+- Loopback self-signed HTTPS certificate trust is strictly limited to `localhost`, `127.0.0.1`, `::1`, and `*.localhost`.
+- No API keys or external telemetry inside Glassbox—your local coding agent owns all LLM calls.
+
+---
+
+## License
+
+[MIT](./LICENSE)
