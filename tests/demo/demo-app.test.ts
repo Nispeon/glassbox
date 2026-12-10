@@ -3,11 +3,12 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import { buildDiagramLayout } from '../../src/core/diagram.js';
-import { WalkthroughPlanSchema } from '../../src/core/schemas.js';
+import { resolveCodeWalkthroughDiff } from '../../src/core/git-diff.js';
+import { CodeWalkthroughPlanSchema, WalkthroughPlanSchema } from '../../src/core/schemas.js';
 // @ts-expect-error ESM demo server module without generated .d.ts
 import { createDemoAppServer } from '../../examples/demo-app/server.mjs';
 // @ts-expect-error ESM demo walkthrough script without generated .d.ts
-import { buildDemoWalkthroughPlan } from '../../examples/demo-app/push-walkthrough.mjs';
+import { buildDemoCodeWalkthroughPlan, buildDemoReply, buildDemoWalkthroughPlan } from '../../examples/demo-app/push-walkthrough.mjs';
 
 interface DemoServerHandle {
   start: (port?: number, host?: string) => Promise<{ url: string; port: number; host: string }>;
@@ -280,5 +281,36 @@ describe('Demo App Server (examples/demo-app)', () => {
         expect(existsSync(path.join(repoRoot, ptr.file))).toBe(true);
       }
     }
+  });
+
+  it('produces a valid paired Code Walkthrough plan with inline diffs, linked live steps, and code-ref chat replies', () => {
+    const livePlan = WalkthroughPlanSchema.parse(buildDemoWalkthroughPlan('http://127.0.0.1:4173'));
+    const liveStepIds = new Set(livePlan.steps.map((s) => s.id));
+    const codePlan = CodeWalkthroughPlanSchema.parse(buildDemoCodeWalkthroughPlan());
+
+    expect(codePlan.stops.length).toBeGreaterThanOrEqual(3);
+    expect(codePlan.diagram).toBeDefined();
+
+    const resolved = resolveCodeWalkthroughDiff(codePlan);
+    expect(resolved.coverage.coveredFiles).toBe(2);
+    expect(resolved.coverage.totalFiles).toBe(2);
+
+    const repoRoot = path.resolve(__dirname, '../..');
+    for (const stop of resolved.stops) {
+      expect(stop.linkedStepId && liveStepIds.has(stop.linkedStepId)).toBe(true);
+      const layout = buildDiagramLayout(codePlan.diagram!, stop.activePath);
+      expect(layout.nodes.some((n) => n.active)).toBe(true);
+      expect(stop.hunks.length).toBeGreaterThan(0);
+      for (const hunkRef of stop.hunks) {
+        expect(existsSync(path.join(repoRoot, hunkRef.file))).toBe(true);
+        expect(hunkRef.hunks.length).toBeGreaterThan(0);
+        expect(hunkRef.hunks[0]!.lines.length).toBeGreaterThan(0);
+      }
+    }
+
+    const reply = buildDemoReply(
+      'Regarding examples/demo-app/server.mjs:L161-L170: Why uppercase the promo code?',
+    );
+    expect(reply).toContain('examples/demo-app/server.mjs:L161-L170');
   });
 });

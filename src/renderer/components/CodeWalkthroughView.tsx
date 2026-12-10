@@ -1,0 +1,478 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { buildDiagramLayout } from '../../core/diagram.js';
+import type { CodeWalkthroughTag, WalkthroughSessionState } from '../../core/types.js';
+import { ChatPanel } from './ChatPanel.js';
+import { DiffHunkCard, type DiffAskTarget } from './DiffHunkCard.js';
+import { FlowDiagram } from './FlowDiagram.js';
+
+export interface CodeWalkthroughViewProps {
+  session: WalkthroughSessionState;
+  rightDrawerOpen: boolean;
+  onRightDrawerOpenChange: (open: boolean) => void;
+  diagramModalOpen: boolean;
+  onDiagramModalOpenChange: (open: boolean) => void;
+  onSelectStop: (index: number) => void;
+  onToggleReviewed: (stopId: string) => void;
+  onExport: (format: 'markdown' | 'html') => void;
+  onSendMessage: (text: string) => void;
+  onJumpToLiveStep?: (stepId: string) => void;
+}
+
+const TAG_BADGES: Record<CodeWalkthroughTag, { label: string; className: string } | null> = {
+  'key-change': { label: 'Key change', className: 'gb-cw-tag--key-change' },
+  context: { label: 'Context', className: 'gb-cw-tag--context' },
+  normal: null,
+};
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  const tag = target.tagName;
+  if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (tag === 'INPUT') {
+    const inputType = (target as HTMLInputElement).type;
+    return inputType !== 'checkbox' && inputType !== 'radio' && inputType !== 'button';
+  }
+  return false;
+}
+
+export function CodeWalkthroughView({
+  session,
+  rightDrawerOpen,
+  onRightDrawerOpenChange,
+  diagramModalOpen,
+  onDiagramModalOpenChange,
+  onSelectStop,
+  onToggleReviewed,
+  onExport,
+  onSendMessage,
+  onJumpToLiveStep,
+}: CodeWalkthroughViewProps) {
+  const cw = session.codeWalkthrough;
+  const [railCollapsed, setRailCollapsed] = useState(false);
+  const [diffMode, setDiffMode] = useState<'split' | 'unified'>('split');
+  const [viewingUncovered, setViewingUncovered] = useState(false);
+  const [chatPrefill, setChatPrefill] = useState<{ key: number; text: string } | null>(null);
+  const [activeSelectionCardKey, setActiveSelectionCardKey] = useState<string | null>(null);
+  const prefillSeqRef = useRef(0);
+
+  const stops = cw?.stops ?? [];
+  const selectedIndex = cw ? Math.min(Math.max(0, cw.selectedStopIndex), Math.max(0, stops.length - 1)) : 0;
+  const activeStop = stops[selectedIndex];
+  const reviewedSet = useMemo(() => new Set(cw?.reviewedStopIds ?? []), [cw?.reviewedStopIds]);
+
+  const effectiveDiagram = cw?.plan.diagram ?? session.plan.diagram;
+  const diagramLayout = useMemo(
+    () => (effectiveDiagram ? buildDiagramLayout(effectiveDiagram, activeStop?.activePath) : null),
+    [effectiveDiagram, activeStop?.activePath],
+  );
+
+  const keyHandlerRef = useRef<(event: KeyboardEvent) => void>(() => undefined);
+  keyHandlerRef.current = (event: KeyboardEvent) => {
+    if (!cw || diagramModalOpen) return;
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (isEditableTarget(event.target)) return;
+
+    if (event.key === 'j' || event.key === 'ArrowRight') {
+      if (!viewingUncovered && selectedIndex < stops.length - 1) {
+        event.preventDefault();
+        onSelectStop(selectedIndex + 1);
+      }
+    } else if (event.key === 'k' || event.key === 'ArrowLeft') {
+      if (!viewingUncovered && selectedIndex > 0) {
+        event.preventDefault();
+        onSelectStop(selectedIndex - 1);
+      }
+    } else if (event.key === 'r') {
+      if (!viewingUncovered && activeStop) {
+        event.preventDefault();
+        onToggleReviewed(activeStop.id);
+      }
+    } else if (event.key === '[') {
+      event.preventDefault();
+      setRailCollapsed((prev) => !prev);
+    } else if (event.key === ']') {
+      event.preventDefault();
+      onRightDrawerOpenChange(!rightDrawerOpen);
+    }
+  };
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      keyHandlerRef.current(event);
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
+  if (!cw) {
+    return (
+      <div className="gb-cw-empty">
+        <div className="gb-empty-state">
+          <h2>No code walkthrough attached</h2>
+          <p>
+            Ask your coding agent to call <code>code_walkthrough_create</code> to attach a
+            narrative side-by-side diff walkthrough to this session.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const reviewedCount = cw.reviewedStopIds.length;
+  const totalStops = stops.length;
+  const reviewPct = totalStops > 0 ? Math.round((reviewedCount / totalStops) * 100) : 0;
+  const hasLinkedLiveStep = Boolean(
+    activeStop?.linkedStepId && session.steps.some((s) => s.spec.id === activeStop.linkedStepId),
+  );
+
+  const handleAskAboutHunk = (info: DiffAskTarget) => {
+    let promptText: string;
+    if (info.isLineSelection && info.startLine !== undefined) {
+      const lineRef =
+        info.endLine !== undefined && info.endLine !== info.startLine
+          ? `L${info.startLine}-L${info.endLine}`
+          : `L${info.startLine}`;
+      const sideSuffix = info.side === 'old' ? ' (old)' : '';
+      promptText = `Regarding ${info.file}:${lineRef}${sideSuffix}: `;
+    } else {
+      const rangePart =
+        info.startLine !== undefined || info.endLine !== undefined
+          ? ` (lines ${info.startLine ?? 1}-${info.endLine ?? 'end'})`
+          : '';
+      promptText = `Regarding ${info.file}${rangePart}: `;
+    }
+    prefillSeqRef.current += 1;
+    setChatPrefill({
+      key: prefillSeqRef.current,
+      text: promptText,
+    });
+    onRightDrawerOpenChange(true);
+  };
+
+  return (
+    <div className="gb-cw-shell">
+      {!railCollapsed ? (
+        <aside className="gb-cw-rail" data-testid="code-stops-rail" aria-label="Code walkthrough stops">
+          <div className="gb-cw-rail-header">
+            <div className="gb-cw-rail-title-row">
+              <span className="gb-section-label">Walkthrough Stops</span>
+              <button
+                type="button"
+                className="gb-btn gb-btn--sm"
+                aria-label="Collapse stops rail"
+                title="Toggle stops rail ([)"
+                onClick={() => setRailCollapsed(true)}
+              >
+                «
+              </button>
+            </div>
+
+            <div className="gb-cw-metrics">
+              <div className="gb-cw-metric-row">
+                <span>
+                  {reviewedCount}/{totalStops} reviewed
+                </span>
+                <span>{reviewPct}%</span>
+              </div>
+              <div className="gb-cw-progress-track" aria-hidden="true">
+                <div className="gb-cw-progress-fill" style={{ width: `${reviewPct}%` }} />
+              </div>
+              <div className="gb-cw-coverage">
+                Diff coverage: {cw.coverage.coveredFiles}/{cw.coverage.totalFiles} files covered
+              </div>
+            </div>
+          </div>
+
+          <div className="gb-cw-stop-list" role="list">
+            {stops.map((stop, index) => {
+              const isSelected = !viewingUncovered && index === selectedIndex;
+              const isReviewed = reviewedSet.has(stop.id);
+              const tagBadge = TAG_BADGES[stop.tag];
+              const fileCount = stop.hunks.length;
+
+              return (
+                <div
+                  key={stop.id}
+                  role="listitem"
+                  className={`gb-cw-stop-item ${isSelected ? 'gb-cw-stop-item--active' : ''} ${
+                    isReviewed ? 'gb-cw-stop-item--reviewed' : ''
+                  }`}
+                >
+                  <button
+                    type="button"
+                    className="gb-cw-stop-btn"
+                    aria-current={isSelected ? 'step' : undefined}
+                    onClick={() => {
+                      setViewingUncovered(false);
+                      onSelectStop(index);
+                    }}
+                  >
+                    <div className="gb-cw-stop-top">
+                      <span className="gb-cw-stop-num">{index + 1}.</span>
+                      <span className="gb-cw-stop-title">{stop.title}</span>
+                    </div>
+                    <div className="gb-cw-stop-meta">
+                      {tagBadge ? (
+                        <span className={`gb-cw-tag ${tagBadge.className}`}>{tagBadge.label}</span>
+                      ) : null}
+                      <span className="gb-cw-file-count">
+                        {fileCount} {fileCount === 1 ? 'file' : 'files'}
+                      </span>
+                    </div>
+                  </button>
+
+                  <label className="gb-cw-check-wrap" title="Mark stop as read (r)">
+                    <input
+                      type="checkbox"
+                      aria-label={`Mark stop ${index + 1} as read`}
+                      checked={isReviewed}
+                      onChange={() => onToggleReviewed(stop.id)}
+                    />
+                  </label>
+                </div>
+              );
+            })}
+          </div>
+
+          {cw.uncoveredFiles.length > 0 ? (
+            <div className="gb-cw-rail-footer">
+              <button
+                type="button"
+                className={`gb-cw-uncovered-btn ${
+                  viewingUncovered ? 'gb-cw-uncovered-btn--active' : ''
+                }`}
+                onClick={() => setViewingUncovered(true)}
+              >
+                <span>Other / Mechanical Changes</span>
+                <span className="gb-count-badge">{cw.uncoveredFiles.length}</span>
+              </button>
+            </div>
+          ) : null}
+        </aside>
+      ) : (
+        <div className="gb-cw-rail-collapsed">
+          <button
+            type="button"
+            className="gb-btn gb-btn--sm"
+            aria-label="Expand stops rail"
+            title="Show stops rail ([)"
+            onClick={() => setRailCollapsed(false)}
+          >
+            »
+          </button>
+        </div>
+      )}
+
+      <main className="gb-cw-stage">
+        {viewingUncovered ? (
+          <>
+            <header className="gb-cw-stage-header">
+              <div className="gb-cw-stage-title-block">
+                <span className="gb-step-kicker">Uncovered Diffs</span>
+                <h2 className="gb-cw-stage-title">Other / Mechanical Changes</h2>
+                <p className="gb-step-headline">
+                  Changed files or hunks not assigned to a narrative walkthrough stop.
+                </p>
+              </div>
+
+              <div className="gb-cw-stage-controls">
+                <div className="gb-segmented" role="group" aria-label="Diff layout">
+                  <button
+                    type="button"
+                    className={`gb-seg-btn ${diffMode === 'split' ? 'gb-seg-btn--active' : ''}`}
+                    aria-pressed={diffMode === 'split'}
+                    onClick={() => setDiffMode('split')}
+                  >
+                    Side-by-side
+                  </button>
+                  <button
+                    type="button"
+                    className={`gb-seg-btn ${diffMode === 'unified' ? 'gb-seg-btn--active' : ''}`}
+                    aria-pressed={diffMode === 'unified'}
+                    onClick={() => setDiffMode('unified')}
+                  >
+                    Unified
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  className="gb-btn gb-btn--sm"
+                  onClick={() => onExport('markdown')}
+                >
+                  Export Markdown
+                </button>
+                <button
+                  type="button"
+                  className="gb-btn gb-btn--sm"
+                  onClick={() => onExport('html')}
+                >
+                  Export HTML
+                </button>
+              </div>
+            </header>
+
+            <div className="gb-cw-hunks">
+              {cw.uncoveredFiles.map((file, idx) => {
+                const cardKey = `uncovered-${file.file}-${idx}`;
+                return (
+                  <DiffHunkCard
+                    key={cardKey}
+                    file={file.file}
+                    {...(file.oldFile !== undefined ? { oldFile: file.oldFile } : {})}
+                    status={file.status}
+                    hunks={file.hunks}
+                    mode={diffMode}
+                    selectionActive={activeSelectionCardKey === cardKey}
+                    onSelectionStart={() => setActiveSelectionCardKey(cardKey)}
+                    onAskAboutHunk={handleAskAboutHunk}
+                  />
+                );
+              })}
+            </div>
+          </>
+        ) : activeStop ? (
+          <>
+            <header className="gb-cw-stage-header">
+              <div className="gb-cw-stage-title-block">
+                <div className="gb-cw-stage-kicker-row">
+                  <span className="gb-step-kicker">
+                    Stop {selectedIndex + 1} of {totalStops}
+                  </span>
+                  {TAG_BADGES[activeStop.tag] ? (
+                    <span className={`gb-cw-tag ${TAG_BADGES[activeStop.tag]!.className}`}>
+                      {TAG_BADGES[activeStop.tag]!.label}
+                    </span>
+                  ) : null}
+                </div>
+                <h2 className="gb-cw-stage-title">{activeStop.title}</h2>
+                <p className="gb-step-headline">{activeStop.summary}</p>
+              </div>
+
+              <div className="gb-cw-stage-controls">
+                {hasLinkedLiveStep && activeStop.linkedStepId ? (
+                  <button
+                    type="button"
+                    className="gb-btn gb-btn--sm gb-btn--primary"
+                    onClick={() => onJumpToLiveStep?.(activeStop.linkedStepId!)}
+                  >
+                    Jump to Live Step
+                  </button>
+                ) : null}
+                {diagramLayout ? (
+                  <button
+                    type="button"
+                    className="gb-btn gb-btn--sm"
+                    onClick={() => onRightDrawerOpenChange(true)}
+                  >
+                    Highlight in Diagram
+                  </button>
+                ) : null}
+                <div className="gb-segmented" role="group" aria-label="Diff layout">
+                  <button
+                    type="button"
+                    className={`gb-seg-btn ${diffMode === 'split' ? 'gb-seg-btn--active' : ''}`}
+                    aria-pressed={diffMode === 'split'}
+                    onClick={() => setDiffMode('split')}
+                  >
+                    Side-by-side
+                  </button>
+                  <button
+                    type="button"
+                    className={`gb-seg-btn ${diffMode === 'unified' ? 'gb-seg-btn--active' : ''}`}
+                    aria-pressed={diffMode === 'unified'}
+                    onClick={() => setDiffMode('unified')}
+                  >
+                    Unified
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  className="gb-btn gb-btn--sm"
+                  onClick={() => onExport('markdown')}
+                >
+                  Export Markdown
+                </button>
+                <button
+                  type="button"
+                  className="gb-btn gb-btn--sm"
+                  onClick={() => onExport('html')}
+                >
+                  Export HTML
+                </button>
+              </div>
+            </header>
+
+            {activeStop.observations ? (
+              <div className="gb-cw-observations" role="note">
+                <strong>Observations:</strong> {activeStop.observations}
+              </div>
+            ) : null}
+
+            <div className="gb-cw-hunks">
+              {activeStop.hunks.map((hunkRef, idx) => {
+                const cardKey = `${activeStop.id}-${hunkRef.file}-${idx}`;
+                return (
+                  <DiffHunkCard
+                    key={cardKey}
+                    file={hunkRef.file}
+                    {...(hunkRef.oldFile !== undefined ? { oldFile: hunkRef.oldFile } : {})}
+                    status={hunkRef.status}
+                    {...(hunkRef.startLine !== undefined ? { startLine: hunkRef.startLine } : {})}
+                    {...(hunkRef.endLine !== undefined ? { endLine: hunkRef.endLine } : {})}
+                    {...(hunkRef.note !== undefined ? { note: hunkRef.note } : {})}
+                    hunks={hunkRef.hunks}
+                    source={hunkRef.source}
+                    mode={diffMode}
+                    selectionActive={activeSelectionCardKey === cardKey}
+                    onSelectionStart={() => setActiveSelectionCardKey(cardKey)}
+                    onAskAboutHunk={handleAskAboutHunk}
+                  />
+                );
+              })}
+            </div>
+          </>
+        ) : null}
+      </main>
+
+      {rightDrawerOpen ? (
+        <aside className="gb-cw-drawer" aria-label="Diagram and Agent Chat">
+          <div className="gb-cw-drawer-header">
+            <span>Diagram &amp; Chat</span>
+            <button
+              type="button"
+              className="gb-btn gb-btn--sm"
+              aria-label="Close Diagram and Chat drawer"
+              onClick={() => onRightDrawerOpenChange(false)}
+            >
+              Close
+            </button>
+          </div>
+
+          {diagramLayout ? (
+            <div className="gb-cw-drawer-diagram">
+              <FlowDiagram
+                layout={diagramLayout}
+                modalOpen={diagramModalOpen}
+                onModalOpenChange={onDiagramModalOpenChange}
+              />
+            </div>
+          ) : null}
+
+          <div className="gb-cw-drawer-chat">
+            <ChatPanel
+              messages={session.chat}
+              disabled={session.agentState === 'ended'}
+              prefill={chatPrefill}
+              onPrefillApplied={(key) =>
+                setChatPrefill((prev) => (prev?.key === key ? null : prev))
+              }
+              onSendMessage={onSendMessage}
+            />
+          </div>
+        </aside>
+      ) : null}
+    </div>
+  );
+}

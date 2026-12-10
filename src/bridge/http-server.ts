@@ -3,7 +3,13 @@ import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { z, ZodError } from 'zod';
 import type { WalkthroughEngine } from '../core/engine.js';
 import { ElementLocatorSchema, StepActionSchema } from '../core/schemas.js';
-import type { BrowserDriver, PlanEditOp, WalkthroughPlan } from '../core/types.js';
+import type {
+  BrowserDriver,
+  CodeWalkthroughEditOp,
+  CodeWalkthroughPlan,
+  PlanEditOp,
+  WalkthroughPlan,
+} from '../core/types.js';
 import { generateAuthToken } from './runtime-config.js';
 
 export interface BridgeServerDeps {
@@ -147,9 +153,14 @@ function classifyError(err: unknown): { statusCode: number; message: string } {
   if (
     message.includes('out of bounds') ||
     message.includes('Duplicate walkthrough step ID') ||
+    message.includes('Duplicate code walkthrough stop ID') ||
     message.includes('Cannot update unknown step') ||
     message.includes('Cannot remove unknown step') ||
+    message.includes('Cannot update unknown stop') ||
+    message.includes('Cannot remove unknown stop') ||
+    message.includes('No code walkthrough attached') ||
     message.includes('reorder_steps') ||
+    message.includes('reorder_stops') ||
     message.includes('No next step') ||
     message.includes('Invalid')
   ) {
@@ -187,6 +198,26 @@ export function createBridgeServer(deps: BridgeServerDeps): BridgeServer {
     if (method === 'POST' && pathname === '/sessions') {
       const body = (await readJsonBody(req)) as WalkthroughPlan;
       const session = deps.engine.createSession(body);
+      sendJson(res, 201, session);
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/code-walkthrough') {
+      const rawBody = (await readJsonBody(req)) as Record<string, unknown>;
+      let plan: CodeWalkthroughPlan;
+      let sessionId: string | undefined;
+      if (rawBody && typeof rawBody === 'object' && 'plan' in rawBody && typeof rawBody.plan === 'object' && rawBody.plan !== null) {
+        plan = rawBody.plan as CodeWalkthroughPlan;
+        sessionId = typeof rawBody.sessionId === 'string' ? rawBody.sessionId : undefined;
+      } else {
+        const { sessionId: bodySessionId, ...rest } = rawBody;
+        sessionId = typeof bodySessionId === 'string' ? bodySessionId : undefined;
+        plan = rest as unknown as CodeWalkthroughPlan;
+      }
+      const session = await deps.engine.createCodeWalkthrough(
+        plan,
+        sessionId !== undefined ? { sessionId } : undefined,
+      );
       sendJson(res, 201, session);
       return;
     }
@@ -236,7 +267,7 @@ export function createBridgeServer(deps: BridgeServerDeps): BridgeServer {
       return;
     }
 
-    const sessionMatch = /^\/sessions\/([^/]+)(?:\/([^/]+))?$/.exec(pathname);
+    const sessionMatch = /^\/sessions\/([^/]+)(?:\/(.+))?$/.exec(pathname);
     if (sessionMatch) {
       const sessionId = decodeURIComponent(sessionMatch[1]!);
       const subroute = sessionMatch[2];
@@ -252,6 +283,15 @@ export function createBridgeServer(deps: BridgeServerDeps): BridgeServer {
           ? (rawBody as PlanEditOp[])
           : ((rawBody as { ops?: PlanEditOp[] } | null)?.ops ?? []);
         sendJson(res, 200, deps.engine.editPlan(sessionId, ops));
+        return;
+      }
+
+      if (method === 'POST' && subroute === 'code-walkthrough/edit') {
+        const rawBody = await readJsonBody(req);
+        const ops = Array.isArray(rawBody)
+          ? (rawBody as CodeWalkthroughEditOp[])
+          : ((rawBody as { ops?: CodeWalkthroughEditOp[] } | null)?.ops ?? []);
+        sendJson(res, 200, await deps.engine.editCodeWalkthrough(sessionId, ops));
         return;
       }
 
