@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AgentConnectionState, ChatMessage, WalkthroughSessionState } from '../core/types.js';
+import type { LaunchedPrSession } from '../launcher/index.js';
 import { ChatPanel } from './components/ChatPanel.js';
+import { PrLauncherModal } from './components/PrLauncherModal.js';
 import { StepInspector } from './components/StepInspector.js';
 import { TransportBar } from './components/TransportBar.js';
 import type { GlassboxApi } from './ipc-types.js';
@@ -37,6 +39,9 @@ export function App({ api }: AppProps) {
   const [leftRatio, setLeftRatio] = useState(65);
   const [chatHeight, setChatHeight] = useState(250);
   const [diagramModalOpen, setDiagramModalOpen] = useState(false);
+  const [prLauncherOpen, setPrLauncherOpen] = useState(false);
+  const [activeLaunch, setActiveLaunch] = useState<LaunchedPrSession | null>(null);
+  const [cleaningWorktree, setCleaningWorktree] = useState(false);
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
 
@@ -52,6 +57,11 @@ export function App({ api }: AppProps) {
       }
     });
 
+    void resolvedApi.getActivePrLaunch().then((launch) => {
+      if (!mounted) return;
+      setActiveLaunch(launch);
+    });
+
     const unsubscribe = resolvedApi.onSessionUpdate((nextState) => {
       if (!mounted) return;
       setSession(nextState);
@@ -65,7 +75,10 @@ export function App({ api }: AppProps) {
   }, [resolvedApi]);
 
   const isLiveBrowserVisible =
-    session !== null && session.viewingSnapshotIndex === null && !diagramModalOpen;
+    session !== null &&
+    session.viewingSnapshotIndex === null &&
+    !diagramModalOpen &&
+    !prLauncherOpen;
 
   const syncBrowserBounds = useCallback(() => {
     if (!resolvedApi) return;
@@ -153,6 +166,13 @@ export function App({ api }: AppProps) {
           </span>
           <button
             type="button"
+            className="gb-btn gb-btn--sm gb-btn--primary"
+            onClick={() => setPrLauncherOpen(true)}
+          >
+            Open PR
+          </button>
+          <button
+            type="button"
             className="gb-btn gb-btn--sm"
             onClick={() => {
               void resolvedApi?.resetBrowserSession();
@@ -166,13 +186,50 @@ export function App({ api }: AppProps) {
             disabled={!session || session.agentState === 'ended'}
             onClick={() => {
               if (!resolvedApi || !session) return;
-              void resolvedApi.endSession(session.sessionId).then((next) => setSession(next));
+              void resolvedApi.endSession(session.sessionId).then((next) => {
+                setSession(next);
+                void resolvedApi.getActivePrLaunch().then((launch) => setActiveLaunch(launch));
+              });
             }}
           >
             End walkthrough
           </button>
         </div>
       </header>
+
+      {activeLaunch && activeLaunch.status !== 'cleaned' ? (
+        <div className="gb-worktree-strip" data-testid="worktree-status-strip" role="status">
+          <div className="gb-worktree-strip-info">
+            <span className="gb-pr-number">PR #{activeLaunch.pr.number}</span>
+            <span className="gb-worktree-repo">{activeLaunch.repo}</span>
+            <code className="gb-worktree-path" title={activeLaunch.worktreePath}>
+              {activeLaunch.worktreePath}
+            </code>
+            <span
+              className={`gb-pr-badge ${
+                activeLaunch.devServerRunning ? 'gb-pr-badge--running' : ''
+              }`}
+            >
+              {activeLaunch.devServerRunning ? 'Dev server running' : 'Dev server stopped'}
+            </span>
+          </div>
+          <button
+            type="button"
+            className="gb-btn gb-btn--sm gb-btn--danger"
+            disabled={cleaningWorktree}
+            onClick={() => {
+              if (!resolvedApi) return;
+              setCleaningWorktree(true);
+              void resolvedApi
+                .cleanupPrWorktree(activeLaunch.launchId)
+                .then(() => setActiveLaunch(null))
+                .finally(() => setCleaningWorktree(false));
+            }}
+          >
+            {cleaningWorktree ? 'Cleaning…' : 'Clean up worktree'}
+          </button>
+        </div>
+      ) : null}
 
       <div className="gb-main">
         <section className="gb-left-pane" style={{ width: `${leftRatio}%` }}>
@@ -214,6 +271,15 @@ export function App({ api }: AppProps) {
                   Connect your coding agent via MCP so it can start an interactive Glassbox
                   walkthrough of your branch or pull request.
                 </p>
+                <div className="gb-empty-actions">
+                  <button
+                    type="button"
+                    className="gb-btn gb-btn--primary"
+                    onClick={() => setPrLauncherOpen(true)}
+                  >
+                    Open PR
+                  </button>
+                </div>
                 <code className="gb-empty-code">
                   glassbox-mcp → walkthrough_create(title, baseUrl, steps, diagram)
                 </code>
@@ -339,6 +405,18 @@ export function App({ api }: AppProps) {
           )}
         </aside>
       </div>
+
+      <PrLauncherModal
+        open={prLauncherOpen}
+        api={resolvedApi}
+        onClose={() => setPrLauncherOpen(false)}
+        onLaunched={(launched) => {
+          setActiveLaunch(launched);
+          if (launched.appUrl) {
+            setUrlInput(launched.appUrl);
+          }
+        }}
+      />
     </div>
   );
 }

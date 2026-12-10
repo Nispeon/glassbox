@@ -1,4 +1,9 @@
 import type { ChatMessage, WalkthroughSessionState } from '../core/types.js';
+import type {
+  LaunchedPrSession,
+  ProjectLauncherConfig,
+  RemotePrSummary,
+} from '../launcher/index.js';
 
 export interface BrowserViewportBounds {
   x: number;
@@ -25,6 +30,13 @@ export interface GlassboxApi {
   resetBrowserSession(): Promise<void>;
   navigateBrowser(url: string): Promise<void>;
   setBrowserBounds(bounds: BrowserViewportBounds): Promise<void>;
+  listProjects(): Promise<ProjectLauncherConfig[]>;
+  upsertProject(project: ProjectLauncherConfig): Promise<ProjectLauncherConfig[]>;
+  removeProject(projectId: string): Promise<ProjectLauncherConfig[]>;
+  listPullRequests(projectId: string, search?: string): Promise<RemotePrSummary[]>;
+  launchPullRequest(projectId: string, pr: RemotePrSummary): Promise<LaunchedPrSession>;
+  getActivePrLaunch(): Promise<LaunchedPrSession | null>;
+  cleanupPrWorktree(launchId: string): Promise<LaunchedPrSession | null>;
 }
 
 declare global {

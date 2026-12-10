@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { ChatMessage, WalkthroughSessionState } from '../core/types.js';
+import type { ProjectLauncherConfig, RemotePrSummary } from '../launcher/index.js';
 import type { BrowserViewportBounds, GlassboxApi } from '../renderer/ipc-types.js';
 
 const api: GlassboxApi = {
@@ -42,6 +43,25 @@ const api: GlassboxApi = {
 
   setBrowserBounds: (bounds: BrowserViewportBounds) =>
     ipcRenderer.invoke('glassbox:set-browser-bounds', bounds),
+
+  listProjects: () => ipcRenderer.invoke('glassbox:list-projects'),
+
+  upsertProject: (project: ProjectLauncherConfig) =>
+    ipcRenderer.invoke('glassbox:upsert-project', project),
+
+  removeProject: (projectId: string) =>
+    ipcRenderer.invoke('glassbox:remove-project', projectId),
+
+  listPullRequests: (projectId: string, search?: string) =>
+    ipcRenderer.invoke('glassbox:list-pull-requests', projectId, search),
+
+  launchPullRequest: (projectId: string, pr: RemotePrSummary) =>
+    ipcRenderer.invoke('glassbox:launch-pull-request', projectId, pr),
+
+  getActivePrLaunch: () => ipcRenderer.invoke('glassbox:get-active-pr-launch'),
+
+  cleanupPrWorktree: (launchId: string) =>
+    ipcRenderer.invoke('glassbox:cleanup-pr-worktree', launchId),
 };
 
 contextBridge.exposeInMainWorld('glassbox', api);
