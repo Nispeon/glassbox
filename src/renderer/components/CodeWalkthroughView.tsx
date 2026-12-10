@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { buildDiagramLayout } from '../../core/diagram.js';
 import type { CodeWalkthroughTag, WalkthroughSessionState } from '../../core/types.js';
 import { ChatPanel } from './ChatPanel.js';
-import { DiffHunkCard } from './DiffHunkCard.js';
+import { DiffHunkCard, type DiffAskTarget } from './DiffHunkCard.js';
 import { FlowDiagram } from './FlowDiagram.js';
 
 export interface CodeWalkthroughViewProps {
@@ -53,6 +53,7 @@ export function CodeWalkthroughView({
   const [diffMode, setDiffMode] = useState<'split' | 'unified'>('split');
   const [viewingUncovered, setViewingUncovered] = useState(false);
   const [chatPrefill, setChatPrefill] = useState<{ key: number; text: string } | null>(null);
+  const [activeSelectionCardKey, setActiveSelectionCardKey] = useState<string | null>(null);
   const prefillSeqRef = useRef(0);
 
   const stops = cw?.stops ?? [];
@@ -126,15 +127,26 @@ export function CodeWalkthroughView({
     activeStop?.linkedStepId && session.steps.some((s) => s.spec.id === activeStop.linkedStepId),
   );
 
-  const handleAskAboutHunk = (info: { file: string; startLine?: number; endLine?: number }) => {
-    const rangePart =
-      info.startLine !== undefined || info.endLine !== undefined
-        ? ` (lines ${info.startLine ?? 1}-${info.endLine ?? 'end'})`
-        : '';
+  const handleAskAboutHunk = (info: DiffAskTarget) => {
+    let promptText: string;
+    if (info.isLineSelection && info.startLine !== undefined) {
+      const lineRef =
+        info.endLine !== undefined && info.endLine !== info.startLine
+          ? `L${info.startLine}-L${info.endLine}`
+          : `L${info.startLine}`;
+      const sideSuffix = info.side === 'old' ? ' (old)' : '';
+      promptText = `Regarding ${info.file}:${lineRef}${sideSuffix}: `;
+    } else {
+      const rangePart =
+        info.startLine !== undefined || info.endLine !== undefined
+          ? ` (lines ${info.startLine ?? 1}-${info.endLine ?? 'end'})`
+          : '';
+      promptText = `Regarding ${info.file}${rangePart}: `;
+    }
     prefillSeqRef.current += 1;
     setChatPrefill({
       key: prefillSeqRef.current,
-      text: `Regarding ${info.file}${rangePart}: `,
+      text: promptText,
     });
     onRightDrawerOpenChange(true);
   };
@@ -302,17 +314,22 @@ export function CodeWalkthroughView({
             </header>
 
             <div className="gb-cw-hunks">
-              {cw.uncoveredFiles.map((file, idx) => (
-                <DiffHunkCard
-                  key={`${file.file}-${idx}`}
-                  file={file.file}
-                  {...(file.oldFile !== undefined ? { oldFile: file.oldFile } : {})}
-                  status={file.status}
-                  hunks={file.hunks}
-                  mode={diffMode}
-                  onAskAboutHunk={handleAskAboutHunk}
-                />
-              ))}
+              {cw.uncoveredFiles.map((file, idx) => {
+                const cardKey = `uncovered-${file.file}-${idx}`;
+                return (
+                  <DiffHunkCard
+                    key={cardKey}
+                    file={file.file}
+                    {...(file.oldFile !== undefined ? { oldFile: file.oldFile } : {})}
+                    status={file.status}
+                    hunks={file.hunks}
+                    mode={diffMode}
+                    selectionActive={activeSelectionCardKey === cardKey}
+                    onSelectionStart={() => setActiveSelectionCardKey(cardKey)}
+                    onAskAboutHunk={handleAskAboutHunk}
+                  />
+                );
+              })}
             </div>
           </>
         ) : activeStop ? (
@@ -394,21 +411,26 @@ export function CodeWalkthroughView({
             ) : null}
 
             <div className="gb-cw-hunks">
-              {activeStop.hunks.map((hunkRef, idx) => (
-                <DiffHunkCard
-                  key={`${hunkRef.file}-${idx}`}
-                  file={hunkRef.file}
-                  {...(hunkRef.oldFile !== undefined ? { oldFile: hunkRef.oldFile } : {})}
-                  status={hunkRef.status}
-                  {...(hunkRef.startLine !== undefined ? { startLine: hunkRef.startLine } : {})}
-                  {...(hunkRef.endLine !== undefined ? { endLine: hunkRef.endLine } : {})}
-                  {...(hunkRef.note !== undefined ? { note: hunkRef.note } : {})}
-                  hunks={hunkRef.hunks}
-                  source={hunkRef.source}
-                  mode={diffMode}
-                  onAskAboutHunk={handleAskAboutHunk}
-                />
-              ))}
+              {activeStop.hunks.map((hunkRef, idx) => {
+                const cardKey = `${activeStop.id}-${hunkRef.file}-${idx}`;
+                return (
+                  <DiffHunkCard
+                    key={cardKey}
+                    file={hunkRef.file}
+                    {...(hunkRef.oldFile !== undefined ? { oldFile: hunkRef.oldFile } : {})}
+                    status={hunkRef.status}
+                    {...(hunkRef.startLine !== undefined ? { startLine: hunkRef.startLine } : {})}
+                    {...(hunkRef.endLine !== undefined ? { endLine: hunkRef.endLine } : {})}
+                    {...(hunkRef.note !== undefined ? { note: hunkRef.note } : {})}
+                    hunks={hunkRef.hunks}
+                    source={hunkRef.source}
+                    mode={diffMode}
+                    selectionActive={activeSelectionCardKey === cardKey}
+                    onSelectionStart={() => setActiveSelectionCardKey(cardKey)}
+                    onAskAboutHunk={handleAskAboutHunk}
+                  />
+                );
+              })}
             </div>
           </>
         ) : null}
@@ -443,6 +465,9 @@ export function CodeWalkthroughView({
               messages={session.chat}
               disabled={session.agentState === 'ended'}
               prefill={chatPrefill}
+              onPrefillApplied={(key) =>
+                setChatPrefill((prev) => (prev?.key === key ? null : prev))
+              }
               onSendMessage={onSendMessage}
             />
           </div>

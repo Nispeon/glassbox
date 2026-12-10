@@ -24,7 +24,7 @@ In Code Walkthrough mode, the right-hand **Diagram & Chat** drawer stays collaps
 
 ![Code Walkthrough with the on-demand Diagram and Agent Chat drawer open](./assets/screenshot-code-drawer.png)
 
-- Clicking **Ask agent about this hunk** opens the drawer and prefills Agent Chat with the exact file path so you can ask targeted questions immediately.
+- Click any line number (or **Shift+click** / **drag** across line numbers, GitHub-style) to highlight a line or range and click **Ask agent about L…**, or click **Ask agent about this hunk** to open the drawer and prefill Agent Chat with the exact file and line reference—focused with the cursor ready at the end.
 - Clicking **Jump to Live Step** switches straight to the linked step in **Live Walkthrough** mode.
 
 ### 5. Keyboard Shortcuts & Offline Export

@@ -418,31 +418,127 @@ describe('Code Walkthrough full-window UI', () => {
     // Click "Ask agent about this hunk" -> opens drawer & prefills chat input
     await user.click(screen.getByRole('button', { name: /ask agent about this hunk/i }));
 
-    const chatInput = await screen.findByLabelText('Message agent');
-    expect((chatInput as HTMLInputElement).value).toContain('src/auth.ts');
-    expect((chatInput as HTMLInputElement).value).toContain('10-14');
+    const chatInput = (await screen.findByLabelText('Message agent')) as HTMLTextAreaElement;
+    expect(chatInput.value).toContain('src/auth.ts');
+    expect(chatInput.value).toContain('10-14');
+    // Cursor and focus must be positioned at the very end of the prefilled prompt
+    expect(document.activeElement).toBe(chatInput);
+    expect(chatInput.selectionStart).toBe(chatInput.value.length);
+    expect(chatInput.selectionEnd).toBe(chatInput.value.length);
 
-    // Typing 'j' or 'r' inside chat input must NOT trigger navigation/reviewed shortcuts
+    // Typing immediately appends at the end, and 'j'/'r' inside chat input must NOT trigger shortcuts
     const selectCallsBeforeTyping = (api.selectCodeStop as ReturnType<typeof vi.fn>).mock.calls.length;
-    await user.type(chatInput, 'jkr Why throw here?');
+    await user.keyboard('jkr Why throw here?');
     expect((api.selectCodeStop as ReturnType<typeof vi.fn>).mock.calls.length).toBe(
       selectCallsBeforeTyping,
     );
+    expect(chatInput.value).toMatch(/Regarding src\/auth\.ts \(lines 10-14\): jkr Why throw here\?$/);
 
     await user.click(screen.getByRole('button', { name: /^send$/i }));
     expect(api.postUserMessage).toHaveBeenCalledWith(
       'cw-sess-1',
-      expect.stringContaining('src/auth.ts'),
+      'Regarding src/auth.ts (lines 10-14): jkr Why throw here?',
     );
 
-    // Close drawer via ']' shortcut, then re-open via "Highlight in Diagram"
+    // Close drawer via ']' shortcut, then re-open via "Highlight in Diagram" -> stale prefill must not return
     chatInput.blur();
     fireEvent.keyDown(window, { key: ']' });
     expect(screen.queryByLabelText('Agent chat')).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /highlight in diagram/i }));
-    expect(await screen.findByLabelText('Agent chat')).toBeInTheDocument();
+    const reopenedInput = (await screen.findByLabelText('Message agent')) as HTMLTextAreaElement;
+    expect(reopenedInput.value).toBe('');
     expect(screen.getByRole('img', { name: 'Auth Flow' })).toBeInTheDocument();
+  });
+
+  it('supports GitHub-style single line, Shift+click range, and drag selection in side-by-side and unified diff views', async () => {
+    const user = userEvent.setup();
+    const { api } = createStatefulFakeApi(makeStandaloneCodeSession());
+    render(<App api={api} />);
+
+    await screen.findByRole('heading', { name: 'Reject missing or guest tokens' });
+
+    // 1. Single line click on right (new) side line 11
+    const line11Btn = screen.getByRole('button', { name: 'Select line 11' });
+    await user.click(line11Btn);
+
+    const selectionBar = screen.getByRole('region', { name: /selected diff lines/i });
+    expect(within(selectionBar).getByText(/src\/auth\.ts:L11\b/)).toBeInTheDocument();
+    expect(line11Btn.closest('td')).toHaveAttribute('data-selected', 'true');
+
+    // 2. Shift+click line 13 to extend selection to range L11-L13 (bar moves under line 13)
+    const line13Btn = screen.getByRole('button', { name: 'Select line 13' });
+    fireEvent.mouseDown(line13Btn, { button: 0, shiftKey: true });
+    fireEvent.mouseUp(window);
+    const rangeSelectionBar = screen.getByRole('region', { name: /selected diff lines/i });
+    expect(within(rangeSelectionBar).getByText(/src\/auth\.ts:L11–L13/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Select line 12' }).closest('td')).toHaveAttribute(
+      'data-selected',
+      'true',
+    );
+    expect(line13Btn.closest('td')).toHaveAttribute('data-selected', 'true');
+
+    // Ask agent about the selected range -> opens drawer, prefills range, puts cursor at end & scrolls
+    await user.click(
+      within(rangeSelectionBar).getByRole('button', { name: /ask agent about l11–l13/i }),
+    );
+    const chatInput = (await screen.findByLabelText('Message agent')) as HTMLTextAreaElement;
+    expect(chatInput.value).toBe('Regarding src/auth.ts:L11-L13: ');
+    expect(document.activeElement).toBe(chatInput);
+    expect(chatInput.selectionStart).toBe(chatInput.value.length);
+    expect(chatInput.selectionEnd).toBe(chatInput.value.length);
+
+    // Typing directly sends the targeted question with Enter
+    await user.keyboard('Should we log before throwing?{Enter}');
+    expect(api.postUserMessage).toHaveBeenCalledWith(
+      'cw-sess-1',
+      'Regarding src/auth.ts:L11-L13: Should we log before throwing?',
+    );
+
+    // 3. Click + drag across old (deleted) line numbers on the left side
+    const oldLine10Btn = screen.getByRole('button', { name: 'Select old line 10' });
+    const oldLine11Btn = screen.getByRole('button', { name: 'Select old line 11' });
+    fireEvent.mouseDown(oldLine10Btn, { button: 0 });
+    fireEvent.mouseEnter(oldLine11Btn);
+    fireEvent.mouseUp(window);
+
+    const oldSelectionBar = screen.getByRole('region', { name: /selected diff lines/i });
+    expect(within(oldSelectionBar).getByText(/src\/auth\.ts:L10–L11/)).toBeInTheDocument();
+    await user.click(within(oldSelectionBar).getByRole('button', { name: /ask agent about/i }));
+    expect(chatInput.value).toBe('Regarding src/auth.ts:L10-L11 (old): ');
+    expect(document.activeElement).toBe(chatInput);
+    expect(chatInput.selectionStart).toBe(chatInput.value.length);
+
+    // Escape clears line selection (when focus is outside inputs)
+    chatInput.blur();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('region', { name: /selected diff lines/i })).not.toBeInTheDocument();
+
+    // 4. Clicking directly on a code line also selects it when no text is highlighted
+    await user.click(screen.getByText('throw new AuthError("Missing");'));
+    expect(
+      within(screen.getByRole('region', { name: /selected diff lines/i })).getByText(
+        /src\/auth\.ts:L11\b/,
+      ),
+    ).toBeInTheDocument();
+
+    // 5. Unified view: drag from line 10 across deleted line 11 to new line 12
+    await user.click(screen.getByRole('button', { name: /^unified$/i }));
+    const unifiedLine10 = screen.getByRole('button', { name: 'Select line 10' });
+    const unifiedLine12 = screen.getByRole('button', { name: 'Select line 12' });
+    fireEvent.mouseDown(unifiedLine10, { button: 0 });
+    fireEvent.mouseEnter(unifiedLine12);
+    fireEvent.mouseUp(window);
+
+    const unifiedBar = screen.getByRole('region', { name: /selected diff lines/i });
+    expect(within(unifiedBar).getByText(/src\/auth\.ts:L10–L12/)).toBeInTheDocument();
+    await user.click(within(unifiedBar).getByRole('button', { name: /ask agent about l10–l12/i }));
+    expect(chatInput.value).toBe('Regarding src/auth.ts:L10-L12: ');
+    expect(chatInput.selectionStart).toBe(chatInput.value.length);
+
+    // Clear button dismisses selection
+    await user.click(within(unifiedBar).getByRole('button', { name: /clear line selection/i }));
+    expect(screen.queryByRole('region', { name: /selected diff lines/i })).not.toBeInTheDocument();
   });
 
   it('supports switching between Live Walkthrough and Code Walkthrough and Jump to Live Step on paired sessions', async () => {
