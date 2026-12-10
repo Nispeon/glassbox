@@ -1,11 +1,21 @@
 import { randomUUID } from 'node:crypto';
 import { buildDiagramLayout } from './diagram.js';
-import { PlanEditOpSchema, WalkthroughPlanSchema } from './schemas.js';
+import { resolveCodeWalkthroughDiff } from './git-diff.js';
+import {
+  CodeWalkthroughEditOpSchema,
+  CodeWalkthroughPlanSchema,
+  PlanEditOpSchema,
+  WalkthroughPlanSchema,
+} from './schemas.js';
 import type {
   BrowserCaptureBundle,
   BrowserDriver,
   ChatMessage,
   Clock,
+  CodeWalkthroughEditOp,
+  CodeWalkthroughPlan,
+  CodeWalkthroughState,
+  CodeWalkthroughStopSpec,
   PlanEditOp,
   StepAction,
   StepRuntimeState,
@@ -16,9 +26,16 @@ import type {
   WalkthroughSessionState,
 } from './types.js';
 
+export type GitDiffProvider = (opts: {
+  repoPath: string;
+  baseRef?: string;
+  headRef?: string;
+}) => Promise<string>;
+
 export interface WalkthroughEngineDeps {
   browser: BrowserDriver;
   clock?: Clock;
+  gitDiffProvider?: GitDiffProvider;
   idlePauseMs?: number;
   defaultAwaitTimeoutMs?: number;
   defaultHeartbeatMs?: number;
@@ -37,6 +54,16 @@ export interface ReplayOptions {
 export interface WalkthroughEngine {
   createSession(plan: WalkthroughPlan): WalkthroughSessionState;
   editPlan(sessionId: string, ops: PlanEditOp[]): WalkthroughSessionState;
+  createCodeWalkthrough(
+    plan: CodeWalkthroughPlan,
+    opts?: { sessionId?: string },
+  ): Promise<WalkthroughSessionState>;
+  editCodeWalkthrough(
+    sessionId: string,
+    ops: CodeWalkthroughEditOp[],
+  ): Promise<WalkthroughSessionState>;
+  selectCodeStop(sessionId: string, index: number): WalkthroughSessionState;
+  toggleCodeStopReviewed(sessionId: string, stopId: string): WalkthroughSessionState;
   runNextStep(sessionId: string): Promise<WalkthroughSessionState>;
   runStep(sessionId: string, index: number): Promise<WalkthroughSessionState>;
   replayFromStart(sessionId: string, opts?: ReplayOptions): Promise<WalkthroughSessionState>;
@@ -63,6 +90,7 @@ interface SessionRecord {
   lastActivityAt: number;
   unreadQueue: ChatMessage[];
   waiter: ActiveWaiter | null;
+  lastCodeDiff?: string;
 }
 
 const DEFAULT_IDLE_PAUSE_MS = 15 * 60 * 1000;
@@ -98,6 +126,24 @@ function validatePlan(plan: WalkthroughPlan): WalkthroughPlan {
   return parsed;
 }
 
+function validateCodePlan(plan: CodeWalkthroughPlan): CodeWalkthroughPlan {
+  const parsed = CodeWalkthroughPlanSchema.parse(plan);
+
+  const stopIds = new Set<string>();
+  for (const stop of parsed.stops) {
+    if (stopIds.has(stop.id)) {
+      throw new Error(`Duplicate code walkthrough stop ID: "${stop.id}"`);
+    }
+    stopIds.add(stop.id);
+  }
+
+  if (parsed.diagram) {
+    buildDiagramLayout(parsed.diagram);
+  }
+
+  return parsed;
+}
+
 function resolveStepAction(action: StepAction, baseUrl: string): StepAction {
   if (action.type === 'goto') {
     return {
@@ -123,6 +169,9 @@ function buildUserEventContext(state: WalkthroughSessionState): UserEventContext
     }
   }
 
+  const cw = state.codeWalkthrough;
+  const activeStop = cw ? cw.stops[cw.selectedStopIndex] : undefined;
+
   return {
     currentStepIndex: state.currentStepIndex,
     ...(currentStep ? { currentStepTitle: currentStep.spec.title } : {}),
@@ -131,6 +180,15 @@ function buildUserEventContext(state: WalkthroughSessionState): UserEventContext
     recentWebSockets: snapshot ? snapshot.webSockets.slice(-MAX_CONTEXT_EVENTS) : [],
     recentConsole: snapshot ? snapshot.consoleLogs.slice(-MAX_CONTEXT_EVENTS) : [],
     ...(currentStep?.error !== undefined ? { lastError: currentStep.error } : {}),
+    ...(cw && activeStop
+      ? {
+          activeCodeStop: {
+            index: cw.selectedStopIndex,
+            title: activeStop.title,
+            files: Array.from(new Set(activeStop.hunks.map((h) => h.file))),
+          },
+        }
+      : {}),
   };
 }
 
@@ -422,6 +480,297 @@ export function createWalkthroughEngine(deps: WalkthroughEngineDeps): Walkthroug
       }
       touchActivity(record, now);
 
+      emit(record.state);
+      return structuredClone(record.state);
+    },
+
+    async createCodeWalkthrough(
+      plan: CodeWalkthroughPlan,
+      opts?: { sessionId?: string },
+    ): Promise<WalkthroughSessionState> {
+      const validated = validateCodePlan(plan);
+      const rawDiff =
+        validated.repoPath && deps.gitDiffProvider
+          ? await deps.gitDiffProvider({
+              repoPath: validated.repoPath,
+              ...(validated.baseRef !== undefined ? { baseRef: validated.baseRef } : {}),
+              ...(validated.headRef !== undefined ? { headRef: validated.headRef } : {}),
+            })
+          : undefined;
+
+      const resolved = resolveCodeWalkthroughDiff(validated, rawDiff);
+      const codeWalkthrough: CodeWalkthroughState = {
+        plan: structuredClone(validated),
+        stops: resolved.stops,
+        selectedStopIndex: 0,
+        reviewedStopIds: [],
+        uncoveredFiles: resolved.uncoveredFiles,
+        coverage: resolved.coverage,
+      };
+
+      const now = clock.now();
+
+      if (opts?.sessionId !== undefined) {
+        const record = requireRecord(opts.sessionId);
+        record.state.codeWalkthrough = codeWalkthrough;
+        if (rawDiff !== undefined) {
+          record.lastCodeDiff = rawDiff;
+        } else {
+          delete record.lastCodeDiff;
+        }
+        touchActivity(record, now);
+        emit(record.state);
+        return structuredClone(record.state);
+      }
+
+      const activeRecord = activeSessionId ? sessions.get(activeSessionId) : undefined;
+      if (
+        activeRecord &&
+        activeRecord.state.agentState !== 'ended' &&
+        activeRecord.state.steps.length > 0
+      ) {
+        activeRecord.state.codeWalkthrough = codeWalkthrough;
+        if (rawDiff !== undefined) {
+          activeRecord.lastCodeDiff = rawDiff;
+        } else {
+          delete activeRecord.lastCodeDiff;
+        }
+        touchActivity(activeRecord, now);
+        emit(activeRecord.state);
+        return structuredClone(activeRecord.state);
+      }
+
+      const sessionId = randomUUID();
+      const state: WalkthroughSessionState = {
+        sessionId,
+        plan: {
+          title: validated.title,
+          ...(validated.summary !== undefined ? { summary: validated.summary } : {}),
+          baseUrl: '',
+          ...(validated.repoPath !== undefined ? { repoPath: validated.repoPath } : {}),
+          ...(validated.diagram !== undefined
+            ? { diagram: structuredClone(validated.diagram) }
+            : {}),
+          steps: [],
+        },
+        steps: [],
+        currentStepIndex: -1,
+        viewingSnapshotIndex: null,
+        agentState: 'connected',
+        chat: [],
+        liveUrl: '',
+        codeWalkthrough,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      sessions.set(sessionId, {
+        state,
+        lastActivityAt: now,
+        unreadQueue: [],
+        waiter: null,
+        ...(rawDiff !== undefined ? { lastCodeDiff: rawDiff } : {}),
+      });
+      activeSessionId = sessionId;
+
+      emit(state);
+      return structuredClone(state);
+    },
+
+    async editCodeWalkthrough(
+      sessionId: string,
+      ops: CodeWalkthroughEditOp[],
+    ): Promise<WalkthroughSessionState> {
+      const record = requireRecord(sessionId);
+      const currentCw = record.state.codeWalkthrough;
+      if (!currentCw) {
+        throw new Error(`No code walkthrough attached to session "${sessionId}"`);
+      }
+
+      const parsedOps = CodeWalkthroughEditOpSchema.array().parse(ops);
+      const workingPlan = structuredClone(currentCw.plan);
+      let workingStops: CodeWalkthroughStopSpec[] = structuredClone(workingPlan.stops);
+      const prevSelectedStopId = currentCw.stops[currentCw.selectedStopIndex]?.id;
+      let reviewedIds = new Set(currentCw.reviewedStopIds);
+      let diffParamsChanged = false;
+
+      for (const op of parsedOps) {
+        switch (op.op) {
+          case 'add_stop': {
+            if (workingStops.some((s) => s.id === op.stop.id)) {
+              throw new Error(`Duplicate code walkthrough stop ID: "${op.stop.id}"`);
+            }
+            const insertAt =
+              op.atIndex !== undefined
+                ? Math.min(op.atIndex, workingStops.length)
+                : workingStops.length;
+            workingStops.splice(insertAt, 0, structuredClone(op.stop));
+            break;
+          }
+
+          case 'update_stop': {
+            const targetIndex = workingStops.findIndex((s) => s.id === op.stopId);
+            if (targetIndex === -1) {
+              throw new Error(`Cannot update unknown stop "${op.stopId}"`);
+            }
+            const existing = workingStops[targetIndex]!;
+            workingStops[targetIndex] = {
+              ...existing,
+              ...structuredClone(op.patch),
+              id: existing.id,
+            };
+            break;
+          }
+
+          case 'remove_stop': {
+            const targetIndex = workingStops.findIndex((s) => s.id === op.stopId);
+            if (targetIndex === -1) {
+              throw new Error(`Cannot remove unknown stop "${op.stopId}"`);
+            }
+            workingStops.splice(targetIndex, 1);
+            reviewedIds.delete(op.stopId);
+            break;
+          }
+
+          case 'reorder_stops': {
+            if (op.stopIds.length !== workingStops.length) {
+              throw new Error(
+                `reorder_stops requires all ${workingStops.length} stop IDs, received ${op.stopIds.length}`,
+              );
+            }
+            const byId = new Map(workingStops.map((s) => [s.id, s]));
+            const seen = new Set<string>();
+            const reordered: CodeWalkthroughStopSpec[] = [];
+            for (const stopId of op.stopIds) {
+              if (seen.has(stopId)) {
+                throw new Error(`Duplicate stop ID "${stopId}" in reorder_stops`);
+              }
+              const stop = byId.get(stopId);
+              if (!stop) {
+                throw new Error(`Unknown stop ID "${stopId}" in reorder_stops`);
+              }
+              seen.add(stopId);
+              reordered.push(stop);
+            }
+            workingStops = reordered;
+            break;
+          }
+
+          case 'update_meta': {
+            if (op.title !== undefined) workingPlan.title = op.title;
+            if (op.summary !== undefined) workingPlan.summary = op.summary;
+            if (op.repoPath !== undefined && op.repoPath !== workingPlan.repoPath) {
+              workingPlan.repoPath = op.repoPath;
+              diffParamsChanged = true;
+            }
+            if (op.baseRef !== undefined && op.baseRef !== workingPlan.baseRef) {
+              workingPlan.baseRef = op.baseRef;
+              diffParamsChanged = true;
+            }
+            if (op.headRef !== undefined && op.headRef !== workingPlan.headRef) {
+              workingPlan.headRef = op.headRef;
+              diffParamsChanged = true;
+            }
+            if (op.diagram !== undefined) {
+              buildDiagramLayout(op.diagram);
+              workingPlan.diagram = structuredClone(op.diagram);
+            }
+            break;
+          }
+        }
+      }
+
+      workingPlan.stops = workingStops;
+      const validatedPlan = validateCodePlan(workingPlan);
+
+      let rawDiff = record.lastCodeDiff;
+      if (diffParamsChanged) {
+        if (validatedPlan.repoPath && deps.gitDiffProvider) {
+          rawDiff = await deps.gitDiffProvider({
+            repoPath: validatedPlan.repoPath,
+            ...(validatedPlan.baseRef !== undefined ? { baseRef: validatedPlan.baseRef } : {}),
+            ...(validatedPlan.headRef !== undefined ? { headRef: validatedPlan.headRef } : {}),
+          });
+          record.lastCodeDiff = rawDiff;
+        } else {
+          rawDiff = undefined;
+          delete record.lastCodeDiff;
+        }
+      }
+
+      const resolved = resolveCodeWalkthroughDiff(validatedPlan, rawDiff);
+
+      let nextSelectedStopIndex = 0;
+      if (prevSelectedStopId !== undefined) {
+        const mapped = resolved.stops.findIndex((s) => s.id === prevSelectedStopId);
+        nextSelectedStopIndex =
+          mapped !== -1
+            ? mapped
+            : Math.min(currentCw.selectedStopIndex, Math.max(0, resolved.stops.length - 1));
+      }
+
+      const validStopIds = new Set(resolved.stops.map((s) => s.id));
+      reviewedIds = new Set(Array.from(reviewedIds).filter((id) => validStopIds.has(id)));
+
+      record.state.codeWalkthrough = {
+        plan: structuredClone(validatedPlan),
+        stops: resolved.stops,
+        selectedStopIndex: nextSelectedStopIndex,
+        reviewedStopIds: Array.from(reviewedIds),
+        uncoveredFiles: resolved.uncoveredFiles,
+        coverage: resolved.coverage,
+      };
+
+      if (record.state.steps.length === 0) {
+        record.state.plan = {
+          ...record.state.plan,
+          title: validatedPlan.title,
+          ...(validatedPlan.summary !== undefined ? { summary: validatedPlan.summary } : {}),
+          ...(validatedPlan.repoPath !== undefined ? { repoPath: validatedPlan.repoPath } : {}),
+          ...(validatedPlan.diagram !== undefined
+            ? { diagram: structuredClone(validatedPlan.diagram) }
+            : {}),
+        };
+      }
+
+      touchActivity(record, clock.now());
+      emit(record.state);
+      return structuredClone(record.state);
+    },
+
+    selectCodeStop(sessionId: string, index: number): WalkthroughSessionState {
+      const record = requireRecord(sessionId);
+      const cw = record.state.codeWalkthrough;
+      if (!cw) {
+        throw new Error(`No code walkthrough attached to session "${sessionId}"`);
+      }
+      if (!Number.isInteger(index) || index < 0 || index >= cw.stops.length) {
+        throw new Error(`Stop index ${index} out of bounds (0..${cw.stops.length - 1})`);
+      }
+      cw.selectedStopIndex = index;
+      touchActivity(record, clock.now());
+      emit(record.state);
+      return structuredClone(record.state);
+    },
+
+    toggleCodeStopReviewed(sessionId: string, stopId: string): WalkthroughSessionState {
+      const record = requireRecord(sessionId);
+      const cw = record.state.codeWalkthrough;
+      if (!cw) {
+        throw new Error(`No code walkthrough attached to session "${sessionId}"`);
+      }
+      if (!cw.stops.some((s) => s.id === stopId)) {
+        throw new Error(`Unknown code walkthrough stop "${stopId}"`);
+      }
+
+      const existingIdx = cw.reviewedStopIds.indexOf(stopId);
+      if (existingIdx === -1) {
+        cw.reviewedStopIds.push(stopId);
+      } else {
+        cw.reviewedStopIds.splice(existingIdx, 1);
+      }
+
+      touchActivity(record, clock.now());
       emit(record.state);
       return structuredClone(record.state);
     },

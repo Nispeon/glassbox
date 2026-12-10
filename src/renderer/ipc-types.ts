@@ -8,6 +8,14 @@ export interface BrowserViewportBounds {
   visible: boolean;
 }
 
+export type CodeWalkthroughExportFormat = 'markdown' | 'html';
+
+export interface CodeWalkthroughExportResult {
+  filename: string;
+  content: string;
+  savedPath?: string;
+}
+
 export interface GlassboxApi {
   getActiveSession(): Promise<WalkthroughSessionState | null>;
   onSessionUpdate(cb: (state: WalkthroughSessionState) => void): () => void;
@@ -19,6 +27,12 @@ export interface GlassboxApi {
   ): Promise<WalkthroughSessionState>;
   selectSnapshot(sessionId: string, stepIndex: number): Promise<WalkthroughSessionState>;
   returnToLive(sessionId: string): Promise<WalkthroughSessionState>;
+  selectCodeStop(sessionId: string, index: number): Promise<WalkthroughSessionState>;
+  toggleCodeStopReviewed(sessionId: string, stopId: string): Promise<WalkthroughSessionState>;
+  exportCodeWalkthrough(
+    sessionId: string,
+    format: CodeWalkthroughExportFormat,
+  ): Promise<CodeWalkthroughExportResult>;
   postUserMessage(sessionId: string, text: string): Promise<ChatMessage>;
   sendStepErrorToAgent(sessionId: string, stepIndex: number): Promise<ChatMessage>;
   endSession(sessionId: string): Promise<WalkthroughSessionState>;

@@ -27,16 +27,23 @@ Give a product-minded, visual developer a crisp, step-by-step live browser tour 
    - Author a **PR-wide animated flow diagram** (`diagram`) using the 5 layers (`browser`, `api`, `service`, `db`, `external`), with concise `note` and `fileRef` on key nodes, and set each step's `activePath` (`activeNodes`, `activeEdges`) so the active backend path animates at every step.
    - Attach a step-specific `diagram` when a single step introduces a complex sub-flow.
 
-3. **Push the walkthrough to Glassbox**
-   - Call `walkthrough_create` with the plan. Glassbox will auto-launch if not open yet.
+3. **Author a Code Walkthrough (`code_walkthrough_create`)**
+   - Use `code_walkthrough_create` either **paired** with a live walkthrough (`sessionId` or called right after `walkthrough_create`) or **standalone** (for backend, CLI, or library PRs without a running web app).
+   - **Logical narrative order:** Order stops by how the feature works (entry point → validation → persistence → edge cases), never an alphabetical file dump.
+   - **Tags & observations:** Mark core behavioral shifts with `tag: "key-change"`, supporting background with `tag: "context"` (or `"normal"`), and capture subtle invariants, edge cases, or non-obvious trade-offs in `observations`.
+   - **Truthful local git diff:** Pass `repoPath` plus `baseRef` / `headRef` (e.g., `baseRef: "main"`, `headRef: "HEAD"`) so Glassbox reads the real local `git diff` directly, slices requested `startLine`–`endLine` ranges, and tracks diff coverage & uncovered mechanical changes automatically. Use `inlineDiff` only when no local git repository is available.
+   - **Cross-link to live UI & diagram:** Set `linkedStepId` to connect a code stop to its live browser step, and `activePath` to highlight matching nodes/edges in the flow diagram.
 
-4. **Stay connected in the interactive chat loop**
+4. **Push the walkthrough to Glassbox**
+   - Call `walkthrough_create` and/or `code_walkthrough_create`. Glassbox will auto-launch if not open yet.
+
+5. **Stay connected in the interactive chat loop**
    - Immediately call `walkthrough_await_user` to listen for questions, off-script requests, or step-failure reports.
    - When `walkthrough_await_user` returns:
-     - **`status: "message"`**: Read the user's message and the attached `context` (active step, URL, captured network/WebSocket/console logs, errors).
+     - **`status: "message"`**: Read the user's message and the attached `context` (active step, `activeCodeStop`, URL, captured network/WebSocket/console logs, errors).
        - If they ask a question, inspect the codebase if needed and answer concisely via `walkthrough_reply`.
        - If they ask to test an edge case off-script, use `browser_click` / `browser_fill` / `browser_navigate` / `browser_highlight` / `browser_snapshot`, then explain what happened via `walkthrough_reply`.
-       - If a step failed or they want a new/updated step or diagram, patch the live walkthrough via `walkthrough_edit_plan` or `diagram_update`, then reply via `walkthrough_reply`.
+       - If a step failed or they want a new/updated step, code stop, or diagram, patch the live walkthrough via `walkthrough_edit_plan`, `code_walkthrough_edit`, or `diagram_update`, then reply via `walkthrough_reply`.
        - Then call `walkthrough_await_user` again to keep listening.
      - **`status: "still_waiting"`**: The user is still inspecting—quietly call `walkthrough_await_user` again.
      - **`status: "idle_paused"`** or **`status: "ended"`**: Exit the loop cleanly and let the user know the walkthrough is paused/ended (and they can ask you to reconnect anytime).

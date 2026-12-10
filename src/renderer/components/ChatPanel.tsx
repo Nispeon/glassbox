@@ -5,6 +5,7 @@ export interface ChatPanelProps {
   messages: ChatMessage[];
   disabled?: boolean;
   height?: number;
+  prefill?: { key: number; text: string } | null;
   onSendMessage: (text: string) => void | Promise<void>;
 }
 
@@ -14,9 +15,16 @@ const SENDER_LABELS: Record<ChatMessage['sender'], string> = {
   system: 'System',
 };
 
-export function ChatPanel({ messages, disabled = false, height, onSendMessage }: ChatPanelProps) {
+export function ChatPanel({
+  messages,
+  disabled = false,
+  height,
+  prefill,
+  onSendMessage,
+}: ChatPanelProps) {
   const [draft, setDraft] = useState('');
   const messagesRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
   const lastMessageId = messages[messages.length - 1]?.id;
 
   useEffect(() => {
@@ -24,6 +32,12 @@ export function ChatPanel({ messages, disabled = false, height, onSendMessage }:
     if (!el) return;
     el.scrollTop = el.scrollHeight;
   }, [messages.length, lastMessageId]);
+
+  useEffect(() => {
+    if (!prefill) return;
+    setDraft(prefill.text);
+    inputRef.current?.focus();
+  }, [prefill?.key]);
 
   const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -58,6 +72,7 @@ export function ChatPanel({ messages, disabled = false, height, onSendMessage }:
 
       <form className="gb-chat-form" onSubmit={handleSubmit}>
         <input
+          ref={inputRef}
           type="text"
           aria-label="Message agent"
           className="gb-chat-input"
