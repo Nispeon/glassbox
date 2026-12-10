@@ -8,6 +8,16 @@ import {
 } from '../bridge/index.js';
 import { createCdpBrowserDriver } from '../browser/index.js';
 import { createWalkthroughEngine, type WalkthroughEngine } from '../core/index.js';
+import {
+  createGitHubGhProvider,
+  createPrLauncher,
+  createProjectRegistry,
+  type PrLauncher,
+  type ProjectLauncherConfig,
+  type ProjectRegistry,
+  type RemotePrProvider,
+  type RemotePrSummary,
+} from '../launcher/index.js';
 import type { BrowserViewportBounds } from '../renderer/ipc-types.js';
 import { createElectronCdpAdapter } from './electron-cdp-adapter.js';
 import { isTrustedLocalHost } from './trusted-hosts.js';
@@ -27,6 +37,7 @@ function parsePositiveInt(raw: string | undefined, fallback: number): number {
 let mainWindow: BrowserWindow | null = null;
 let browserView: WebContentsView | null = null;
 let bridgeServer: BridgeServer | null = null;
+let prLauncher: PrLauncher | null = null;
 let unsubscribeEngine: (() => void) | null = null;
 
 function applyBrowserBounds(bounds: BrowserViewportBounds): void {
@@ -111,7 +122,11 @@ async function createAppWindow(): Promise<void> {
     }
   });
 
-  registerIpcHandlers(engine, browser);
+  const projectRegistry = createProjectRegistry();
+  const prProvider = createGitHubGhProvider();
+  prLauncher = createPrLauncher();
+
+  registerIpcHandlers(engine, browser, projectRegistry, prProvider, prLauncher);
 
   const requestedPort = parsePositiveInt(process.env.GLASSBOX_BRIDGE_PORT, 0);
   bridgeServer = createBridgeServer({
@@ -147,6 +162,9 @@ async function createAppWindow(): Promise<void> {
 function registerIpcHandlers(
   engine: WalkthroughEngine,
   browser: ReturnType<typeof createCdpBrowserDriver>,
+  projectRegistry: ProjectRegistry,
+  prProvider: RemotePrProvider,
+  launcher: PrLauncher,
 ): void {
   ipcMain.handle('glassbox:get-active-session', () => engine.getActiveSession());
   ipcMain.handle('glassbox:run-next-step', (_e, sessionId: string) =>
@@ -172,18 +190,62 @@ function registerIpcHandlers(
   ipcMain.handle('glassbox:send-step-error', (_e, sessionId: string, stepIndex: number) =>
     engine.sendStepErrorToAgent(sessionId, stepIndex),
   );
-  ipcMain.handle('glassbox:end-session', (_e, sessionId: string) => engine.endSession(sessionId));
+  ipcMain.handle('glassbox:end-session', async (_e, sessionId: string) => {
+    const state = await engine.endSession(sessionId);
+    const activeLaunch = launcher.getActiveLaunch();
+    if (activeLaunch) {
+      await launcher.stopLaunchedProcesses(activeLaunch.launchId).catch(() => undefined);
+    }
+    return state;
+  });
   ipcMain.handle('glassbox:reset-browser-session', () => browser.resetSession());
   ipcMain.handle('glassbox:navigate-browser', (_e, url: string) => browser.goto(url));
   ipcMain.handle('glassbox:set-browser-bounds', (_e, bounds: BrowserViewportBounds) => {
     applyBrowserBounds(bounds);
   });
+
+  ipcMain.handle('glassbox:list-projects', () => projectRegistry.listProjects());
+  ipcMain.handle('glassbox:upsert-project', (_e, project: ProjectLauncherConfig) =>
+    projectRegistry.upsertProject(project),
+  );
+  ipcMain.handle('glassbox:remove-project', (_e, projectId: string) =>
+    projectRegistry.removeProject(projectId),
+  );
+  ipcMain.handle('glassbox:list-pull-requests', async (_e, projectId: string, search?: string) => {
+    const project = projectRegistry.getProject(projectId);
+    if (!project) {
+      throw new Error(`Project "${projectId}" was not found.`);
+    }
+    return prProvider.listOpenPrs(project.repo, { search });
+  });
+  ipcMain.handle(
+    'glassbox:launch-pull-request',
+    async (_e, projectId: string, pr: RemotePrSummary) => {
+      const project = projectRegistry.getProject(projectId);
+      if (!project) {
+        throw new Error(`Project "${projectId}" was not found.`);
+      }
+      return launcher.launchPullRequest({ project, pr });
+    },
+  );
+  ipcMain.handle('glassbox:get-active-pr-launch', () => launcher.getActiveLaunch());
+  ipcMain.handle('glassbox:cleanup-pr-worktree', (_e, launchId: string) =>
+    launcher.cleanupWorktree(launchId),
+  );
 }
 
 async function cleanup(): Promise<void> {
   unsubscribeEngine?.();
   unsubscribeEngine = null;
   removeRuntimeConfig(process.env.GLASSBOX_RUNTIME_DIR);
+  if (prLauncher) {
+    const launcher = prLauncher;
+    prLauncher = null;
+    const activeLaunch = launcher.getActiveLaunch();
+    if (activeLaunch) {
+      await launcher.stopLaunchedProcesses(activeLaunch.launchId).catch(() => undefined);
+    }
+  }
   if (bridgeServer) {
     const server = bridgeServer;
     bridgeServer = null;

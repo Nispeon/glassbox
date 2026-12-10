@@ -150,6 +150,15 @@ function createFakeApi(initialSession: WalkthroughSessionState | null = null) {
     resetBrowserSession: vi.fn(async () => undefined),
     navigateBrowser: vi.fn(async () => undefined),
     setBrowserBounds: vi.fn(async () => undefined),
+    listProjects: vi.fn(async () => []),
+    upsertProject: vi.fn(async () => []),
+    removeProject: vi.fn(async () => []),
+    listPullRequests: vi.fn(async () => []),
+    launchPullRequest: vi.fn(async () => {
+      throw new Error('launchPullRequest not stubbed');
+    }),
+    getActivePrLaunch: vi.fn(async () => null),
+    cleanupPrWorktree: vi.fn(async () => null),
   };
 
   return {

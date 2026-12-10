@@ -20,7 +20,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:unit": "vitest run tests/core tests/bridge tests/main tests/renderer tests/demo",
+    "test:unit": "vitest run tests/core tests/bridge tests/launcher tests/main tests/renderer tests/demo",
     "test:browser": "vitest run tests/browser",
     "test:e2e": "npm run build && vitest run tests/e2e"
   },
