@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AgentConnectionState, ChatMessage, WalkthroughSessionState } from '../core/types.js';
 import { ChatPanel } from './components/ChatPanel.js';
 import { CodeWalkthroughView } from './components/CodeWalkthroughView.js';
+import { GlassboxLogo } from './components/GlassboxLogo.js';
 import { StepInspector } from './components/StepInspector.js';
 import { TransportBar } from './components/TransportBar.js';
 import type { GlassboxApi } from './ipc-types.js';
@@ -137,7 +138,7 @@ export function App({ api }: AppProps) {
     <div className="gb-shell">
       <header className="gb-topbar">
         <div className="gb-brand">
-          <span className="gb-brand-dot" aria-hidden="true" />
+          <GlassboxLogo size={20} />
           <span>Glassbox</span>
           {session?.plan.title ? (
             <span className="gb-plan-title" title={session.plan.title}>
@@ -325,7 +326,13 @@ export function App({ api }: AppProps) {
           <div className="gb-viewport" data-testid="browser-viewport" ref={viewportRef}>
             {session === null ? (
               <div className="gb-empty-state">
-                <h2>No active walkthrough</h2>
+                <div className="gb-empty-brand">
+                  <GlassboxLogo size={40} />
+                  <div>
+                    <div className="gb-empty-tagline">See through every PR.</div>
+                    <h2>No active walkthrough</h2>
+                  </div>
+                </div>
                 <p>
                   Connect your coding agent via MCP so it can start an interactive Glassbox
                   walkthrough of your branch or pull request.

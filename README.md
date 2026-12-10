@@ -1,6 +1,8 @@
-# Glassbox
-
-**Interactive visual PR walkthrough player for AI-assisted web development.**
+<div align="center">
+  <img src="./docs/assets/logo.svg" alt="Glassbox logo" width="72" height="72" />
+  <h1>Glassbox</h1>
+  <p><strong>See through every PR. Interactive visual walkthroughs for AI-built web apps.</strong></p>
+</div>
 
 Glassbox pairs a native embedded Chromium browser with step-by-step playback, auto-captured backend network/WebSocket traffic, step-synced animated architecture diagrams, and a **harness-agnostic MCP chat**—so you can test and understand what your coding agents built without reading walls of markdown.
 
