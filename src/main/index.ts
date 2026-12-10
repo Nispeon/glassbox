@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { app, BrowserWindow, ipcMain, session, WebContentsView } from 'electron';
 import {
@@ -58,6 +59,7 @@ async function createAppWindow(): Promise<void> {
   });
 
   const preloadPath = path.join(__dirname, '../preload/index.cjs');
+  const iconPath = path.join(__dirname, '../../build/icon.png');
 
   mainWindow = new BrowserWindow({
     width: 1440,
@@ -65,7 +67,8 @@ async function createAppWindow(): Promise<void> {
     minWidth: 960,
     minHeight: 620,
     title: 'Glassbox',
-    backgroundColor: '#0b0f17',
+    backgroundColor: '#07111a',
+    ...(fs.existsSync(iconPath) ? { icon: iconPath } : {}),
     webPreferences: {
       preload: preloadPath,
       contextIsolation: true,
