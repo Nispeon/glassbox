@@ -1,5 +1,6 @@
-import { randomUUID } from 'node:crypto';
 import { buildDiagramLayout } from './diagram.js';
+
+const randomUUID = (): string => globalThis.crypto.randomUUID();
 import { resolveCodeWalkthroughDiff } from './git-diff.js';
 import {
   CodeWalkthroughEditOpSchema,
