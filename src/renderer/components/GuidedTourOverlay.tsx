@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useI18n } from '../i18n/context.js';
 import type { GuidedTourStep } from './demo-tour-steps.js';
 
 export interface GuidedTourOverlayProps {
@@ -189,6 +190,7 @@ export function GuidedTourOverlay({
   onStepIndexChange,
   onClose,
 }: GuidedTourOverlayProps) {
+  const { t } = useI18n();
   const maskId = useId();
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const scrolledStepRef = useRef<string | null>(null);
@@ -345,7 +347,7 @@ export function GuidedTourOverlay({
       className="gb-tour-overlay"
       role="dialog"
       aria-modal="true"
-      aria-label="Glassbox guided tour"
+      aria-label={t.tour.dialogAriaLabel}
       data-tour-step={activeStep.id}
       onClick={onClose}
     >
@@ -411,13 +413,13 @@ export function GuidedTourOverlay({
       >
         <div className="gb-tour-popover-header">
           <span className="gb-tour-kicker">
-            GUIDED TOUR · STEP {safeIndex + 1} OF {steps.length}
+            {t.tour.stepKicker(safeIndex + 1, steps.length)}
           </span>
           <button
             type="button"
             className="gb-tour-close"
-            aria-label="Close guided tour"
-            title="Close tour (Esc)"
+            aria-label={t.tour.closeAriaLabel}
+            title={t.tour.closeTitle}
             onClick={onClose}
           >
             ×
@@ -428,13 +430,13 @@ export function GuidedTourOverlay({
         <p className="gb-tour-body">{activeStep.description}</p>
 
         <div className="gb-tour-footer">
-          <div className="gb-tour-dots" role="tablist" aria-label="Tour steps">
+          <div className="gb-tour-dots" role="tablist" aria-label={t.tour.stepsTablistAriaLabel}>
             {steps.map((step, idx) => (
               <button
                 key={step.id}
                 type="button"
                 className={`gb-tour-dot ${idx === safeIndex ? 'gb-tour-dot--active' : ''}`}
-                aria-label={`Go to step ${idx + 1}: ${step.title}`}
+                aria-label={t.tour.goToStepAriaLabel(idx + 1, step.title)}
                 aria-current={idx === safeIndex ? 'step' : undefined}
                 onClick={() => onStepIndexChange(idx)}
               />
@@ -443,7 +445,7 @@ export function GuidedTourOverlay({
 
           <div className="gb-tour-actions">
             <button type="button" className="gb-btn gb-btn--sm" onClick={onClose}>
-              Skip tour
+              {t.tour.skipTourButton}
             </button>
             <button
               type="button"
@@ -455,7 +457,7 @@ export function GuidedTourOverlay({
                 }
               }}
             >
-              Back
+              {t.tour.backButton}
             </button>
             <button
               type="button"
@@ -468,7 +470,7 @@ export function GuidedTourOverlay({
                 }
               }}
             >
-              {isLastStep ? 'Finish' : 'Next'}
+              {isLastStep ? t.tour.finishButton : t.tour.nextButton}
             </button>
           </div>
         </div>

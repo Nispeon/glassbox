@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { App } from '../renderer/App.js';
+import { I18nProvider, useI18n } from '../renderer/i18n/context.js';
 import { createWebDemoApi, type WebDemoApiOptions } from './create-web-demo-api.js';
 
 export interface WebDemoAppProps {
@@ -34,7 +35,8 @@ function markDemoTourSeen(): void {
  * Zero-install browser demo wrapper mounting Glassbox with an embedded interactive
  * Acme Cloud Express Checkout iframe and simulated backend/WebSocket capture.
  */
-export function WebDemoApp({ demoOptions, autoStartTour = true }: WebDemoAppProps) {
+function WebDemoAppInner({ demoOptions, autoStartTour = true }: WebDemoAppProps) {
+  const { t } = useI18n();
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const demoOptionsRef = useRef(demoOptions);
   demoOptionsRef.current = demoOptions;
@@ -83,7 +85,7 @@ export function WebDemoApp({ demoOptions, autoStartTour = true }: WebDemoAppProp
   const liveViewport = (
     <iframe
       ref={iframeRef}
-      title="Acme Cloud Express Checkout Demo"
+      title={t.webDemo.iframeTitle}
       className="gb-demo-iframe"
       data-testid="demo-app-iframe"
     />
@@ -93,9 +95,9 @@ export function WebDemoApp({ demoOptions, autoStartTour = true }: WebDemoAppProp
     <div className="gb-demo-root">
       <div className="gb-demo-ribbon" role="banner">
         <div className="gb-demo-ribbon-left">
-          <span className="gb-demo-ribbon-pill">Browser Demo</span>
+          <span className="gb-demo-ribbon-pill">{t.webDemo.ribbonPill}</span>
           <span className="gb-demo-ribbon-text">
-            Glassbox — Interactive Browser Demo (simulated Acme Cloud APIs &amp; /ws fulfillment)
+            {t.webDemo.ribbonText}
           </span>
         </div>
         <div className="gb-demo-ribbon-links">
@@ -104,7 +106,7 @@ export function WebDemoApp({ demoOptions, autoStartTour = true }: WebDemoAppProp
             className="gb-demo-ribbon-tour-btn"
             onClick={() => handleTourOpenChange(true)}
           >
-            Guided Tour
+            {t.webDemo.guidedTourButton}
           </button>
           <a
             className="gb-demo-ribbon-link"
@@ -112,7 +114,7 @@ export function WebDemoApp({ demoOptions, autoStartTour = true }: WebDemoAppProp
             target="_blank"
             rel="noreferrer"
           >
-            GitHub
+            {t.webDemo.githubLink}
           </a>
         </div>
       </div>
@@ -125,5 +127,17 @@ export function WebDemoApp({ demoOptions, autoStartTour = true }: WebDemoAppProp
         />
       </div>
     </div>
+  );
+}
+
+/**
+ * Zero-install browser demo wrapper mounting Glassbox with an embedded interactive
+ * Acme Cloud Express Checkout iframe and simulated backend/WebSocket capture.
+ */
+export function WebDemoApp(props: WebDemoAppProps) {
+  return (
+    <I18nProvider>
+      <WebDemoAppInner {...props} />
+    </I18nProvider>
   );
 }

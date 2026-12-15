@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { WalkthroughSessionState } from '../../core/types.js';
+import { useI18n } from '../i18n/context.js';
 
 export interface TransportBarProps {
   session: WalkthroughSessionState;
@@ -16,6 +17,7 @@ export function TransportBar({
   onRunNextStep,
   onReplayFromStart,
 }: TransportBarProps) {
+  const { t } = useI18n();
   const isRunning = session.steps.some((step) => step.status === 'running');
   const canRunNext = !isRunning && session.currentStepIndex < session.steps.length - 1;
   const canReplay = !isRunning && session.steps.length > 0;
@@ -39,7 +41,7 @@ export function TransportBar({
 
   return (
     <div className="gb-transport" data-tour="transport-bar">
-      <div className="gb-step-pills" role="list" aria-label="Walkthrough steps">
+      <div className="gb-step-pills" role="list" aria-label={t.transport.stepsAriaLabel}>
         {session.steps.map((step, index) => {
           const isViewingSnapshot = session.viewingSnapshotIndex === index;
           const isCurrentLive =
@@ -96,7 +98,7 @@ export function TransportBar({
           disabled={!canRunNext}
           onClick={onRunNextStep}
         >
-          Run next step
+          {t.transport.runNextStepButton}
         </button>
         <button
           type="button"
@@ -104,7 +106,7 @@ export function TransportBar({
           disabled={!canReplay}
           onClick={onReplayFromStart}
         >
-          Replay from Step 1
+          {t.transport.replayFromStartButton}
         </button>
       </div>
     </div>

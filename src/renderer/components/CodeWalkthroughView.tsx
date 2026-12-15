@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { buildDiagramLayout } from '../../core/diagram.js';
 import type { CodeWalkthroughTag, WalkthroughSessionState } from '../../core/types.js';
+import { useI18n } from '../i18n/context.js';
 import { ChatPanel } from './ChatPanel.js';
 import { DiffHunkCard, type DiffAskTarget } from './DiffHunkCard.js';
 import { FlowDiagram } from './FlowDiagram.js';
@@ -19,9 +20,9 @@ export interface CodeWalkthroughViewProps {
   onJumpToLiveStep?: (stepId: string) => void;
 }
 
-const TAG_BADGES: Record<CodeWalkthroughTag, { label: string; className: string } | null> = {
-  'key-change': { label: 'Key change', className: 'gb-cw-tag--key-change' },
-  context: { label: 'Context', className: 'gb-cw-tag--context' },
+const TAG_CLASSES: Record<CodeWalkthroughTag, string | null> = {
+  'key-change': 'gb-cw-tag--key-change',
+  context: 'gb-cw-tag--context',
   normal: null,
 };
 
@@ -50,6 +51,7 @@ export function CodeWalkthroughView({
   onSendMessage,
   onJumpToLiveStep,
 }: CodeWalkthroughViewProps) {
+  const { t } = useI18n();
   const cw = session.codeWalkthrough;
   const [railCollapsed, setRailCollapsed] = useState(false);
   const [diffMode, setDiffMode] = useState<'split' | 'unified'>('split');
@@ -112,10 +114,11 @@ export function CodeWalkthroughView({
     return (
       <div className="gb-cw-empty">
         <div className="gb-empty-state">
-          <h2>No code walkthrough attached</h2>
+          <h2>{t.codeWalkthrough.emptyHeading}</h2>
           <p>
-            Ask your coding agent to call <code>code_walkthrough_create</code> to attach a
-            narrative side-by-side diff walkthrough to this session.
+            {t.codeWalkthrough.emptyDescriptionBeforeCode}
+            <code>code_walkthrough_create</code>
+            {t.codeWalkthrough.emptyDescriptionAfterCode}
           </p>
         </div>
       </div>
@@ -129,6 +132,12 @@ export function CodeWalkthroughView({
     activeStop?.linkedStepId && session.steps.some((s) => s.spec.id === activeStop.linkedStepId),
   );
 
+  const renderTagBadge = (tag: CodeWalkthroughTag) => {
+    const cls = TAG_CLASSES[tag];
+    if (!cls || tag === 'normal') return null;
+    return <span className={`gb-cw-tag ${cls}`}>{t.codeWalkthrough.tags[tag]}</span>;
+  };
+
   const handleAskAboutHunk = (info: DiffAskTarget) => {
     let promptText: string;
     if (info.isLineSelection && info.startLine !== undefined) {
@@ -136,14 +145,13 @@ export function CodeWalkthroughView({
         info.endLine !== undefined && info.endLine !== info.startLine
           ? `L${info.startLine}-L${info.endLine}`
           : `L${info.startLine}`;
-      const sideSuffix = info.side === 'old' ? ' (old)' : '';
-      promptText = `Regarding ${info.file}:${lineRef}${sideSuffix}: `;
+      promptText = t.codeWalkthrough.askAboutLinesPrompt(
+        info.file,
+        lineRef,
+        info.side === 'old',
+      );
     } else {
-      const rangePart =
-        info.startLine !== undefined || info.endLine !== undefined
-          ? ` (lines ${info.startLine ?? 1}-${info.endLine ?? 'end'})`
-          : '';
-      promptText = `Regarding ${info.file}${rangePart}: `;
+      promptText = t.codeWalkthrough.askAboutHunkPrompt(info.file, info.startLine, info.endLine);
     }
     prefillSeqRef.current += 1;
     setChatPrefill({
@@ -164,16 +172,16 @@ export function CodeWalkthroughView({
           className="gb-cw-rail"
           data-testid="code-stops-rail"
           data-tour="code-stops-rail"
-          aria-label="Code walkthrough stops"
+          aria-label={t.codeWalkthrough.stopsRailAriaLabel}
         >
           <div className="gb-cw-rail-header">
             <div className="gb-cw-rail-title-row">
-              <span className="gb-section-label">Walkthrough Stops</span>
+              <span className="gb-section-label">{t.codeWalkthrough.walkthroughStopsHeading}</span>
               <button
                 type="button"
                 className="gb-btn gb-btn--sm"
-                aria-label="Collapse stops rail"
-                title="Toggle stops rail ([)"
+                aria-label={t.codeWalkthrough.collapseRailAriaLabel}
+                title={t.codeWalkthrough.collapseRailTitle}
                 onClick={() => setRailCollapsed(true)}
               >
                 «
@@ -183,7 +191,7 @@ export function CodeWalkthroughView({
             <div className="gb-cw-metrics">
               <div className="gb-cw-metric-row">
                 <span>
-                  {reviewedCount}/{totalStops} reviewed
+                  {t.codeWalkthrough.reviewedProgress(reviewedCount, totalStops)}
                 </span>
                 <span>{reviewPct}%</span>
               </div>
@@ -191,7 +199,7 @@ export function CodeWalkthroughView({
                 <div className="gb-cw-progress-fill" style={{ width: `${reviewPct}%` }} />
               </div>
               <div className="gb-cw-coverage">
-                Diff coverage: {cw.coverage.coveredFiles}/{cw.coverage.totalFiles} files covered
+                {t.codeWalkthrough.diffCoverage(cw.coverage.coveredFiles, cw.coverage.totalFiles)}
               </div>
             </div>
           </div>
@@ -200,7 +208,6 @@ export function CodeWalkthroughView({
             {stops.map((stop, index) => {
               const isSelected = !viewingUncovered && index === selectedIndex;
               const isReviewed = reviewedSet.has(stop.id);
-              const tagBadge = TAG_BADGES[stop.tag];
               const fileCount = stop.hunks.length;
 
               return (
@@ -225,19 +232,17 @@ export function CodeWalkthroughView({
                       <span className="gb-cw-stop-title">{stop.title}</span>
                     </div>
                     <div className="gb-cw-stop-meta">
-                      {tagBadge ? (
-                        <span className={`gb-cw-tag ${tagBadge.className}`}>{tagBadge.label}</span>
-                      ) : null}
+                      {renderTagBadge(stop.tag)}
                       <span className="gb-cw-file-count">
-                        {fileCount} {fileCount === 1 ? 'file' : 'files'}
+                        {t.codeWalkthrough.fileCount(fileCount)}
                       </span>
                     </div>
                   </button>
 
-                  <label className="gb-cw-check-wrap" title="Mark stop as read (r)">
+                  <label className="gb-cw-check-wrap" title={t.codeWalkthrough.markStopReadTitle}>
                     <input
                       type="checkbox"
-                      aria-label={`Mark stop ${index + 1} as read`}
+                      aria-label={t.codeWalkthrough.markStopReadAriaLabel(index + 1)}
                       checked={isReviewed}
                       onChange={() => onToggleReviewed(stop.id)}
                     />
@@ -256,7 +261,7 @@ export function CodeWalkthroughView({
                 }`}
                 onClick={() => setViewingUncovered(true)}
               >
-                <span>Other / Mechanical Changes</span>
+                <span>{t.codeWalkthrough.otherMechanicalChanges}</span>
                 <span className="gb-count-badge">{cw.uncoveredFiles.length}</span>
               </button>
             </div>
@@ -267,8 +272,8 @@ export function CodeWalkthroughView({
           <button
             type="button"
             className="gb-btn gb-btn--sm"
-            aria-label="Expand stops rail"
-            title="Show stops rail ([)"
+            aria-label={t.codeWalkthrough.expandRailAriaLabel}
+            title={t.codeWalkthrough.expandRailTitle}
             onClick={() => setRailCollapsed(false)}
           >
             »
@@ -284,22 +289,22 @@ export function CodeWalkthroughView({
           <>
             <header className="gb-cw-stage-header">
               <div className="gb-cw-stage-title-block">
-                <span className="gb-step-kicker">Uncovered Diffs</span>
-                <h2 className="gb-cw-stage-title">Other / Mechanical Changes</h2>
+                <span className="gb-step-kicker">{t.codeWalkthrough.uncoveredDiffsKicker}</span>
+                <h2 className="gb-cw-stage-title">{t.codeWalkthrough.otherMechanicalChanges}</h2>
                 <p className="gb-step-headline">
-                  Changed files or hunks not assigned to a narrative walkthrough stop.
+                  {t.codeWalkthrough.uncoveredDiffsDescription}
                 </p>
               </div>
 
               <div className="gb-cw-stage-controls">
-                <div className="gb-segmented" role="group" aria-label="Diff layout">
+                <div className="gb-segmented" role="group" aria-label={t.codeWalkthrough.diffLayoutAriaLabel}>
                   <button
                     type="button"
                     className={`gb-seg-btn ${diffMode === 'split' ? 'gb-seg-btn--active' : ''}`}
                     aria-pressed={diffMode === 'split'}
                     onClick={() => setDiffMode('split')}
                   >
-                    Side-by-side
+                    {t.codeWalkthrough.sideBySideButton}
                   </button>
                   <button
                     type="button"
@@ -307,7 +312,7 @@ export function CodeWalkthroughView({
                     aria-pressed={diffMode === 'unified'}
                     onClick={() => setDiffMode('unified')}
                   >
-                    Unified
+                    {t.codeWalkthrough.unifiedButton}
                   </button>
                 </div>
                 <button
@@ -315,14 +320,14 @@ export function CodeWalkthroughView({
                   className="gb-btn gb-btn--sm"
                   onClick={() => onExport('markdown')}
                 >
-                  Export Markdown
+                  {t.codeWalkthrough.exportMarkdownButton}
                 </button>
                 <button
                   type="button"
                   className="gb-btn gb-btn--sm"
                   onClick={() => onExport('html')}
                 >
-                  Export HTML
+                  {t.codeWalkthrough.exportHtmlButton}
                 </button>
               </div>
             </header>
@@ -353,13 +358,9 @@ export function CodeWalkthroughView({
               <div className="gb-cw-stage-title-block">
                 <div className="gb-cw-stage-kicker-row">
                   <span className="gb-step-kicker">
-                    Stop {selectedIndex + 1} of {totalStops}
+                    {t.codeWalkthrough.stopKicker(selectedIndex + 1, totalStops)}
                   </span>
-                  {TAG_BADGES[activeStop.tag] ? (
-                    <span className={`gb-cw-tag ${TAG_BADGES[activeStop.tag]!.className}`}>
-                      {TAG_BADGES[activeStop.tag]!.label}
-                    </span>
-                  ) : null}
+                  {renderTagBadge(activeStop.tag)}
                 </div>
                 <h2 className="gb-cw-stage-title">{activeStop.title}</h2>
                 <p className="gb-step-headline">{activeStop.summary}</p>
@@ -372,7 +373,7 @@ export function CodeWalkthroughView({
                     className="gb-btn gb-btn--sm gb-btn--primary"
                     onClick={() => onJumpToLiveStep?.(activeStop.linkedStepId!)}
                   >
-                    Jump to Live Step
+                    {t.codeWalkthrough.jumpToLiveStepButton}
                   </button>
                 ) : null}
                 {diagramLayout ? (
@@ -381,17 +382,17 @@ export function CodeWalkthroughView({
                     className="gb-btn gb-btn--sm"
                     onClick={() => onRightDrawerOpenChange(true)}
                   >
-                    Highlight in Diagram
+                    {t.codeWalkthrough.highlightInDiagramButton}
                   </button>
                 ) : null}
-                <div className="gb-segmented" role="group" aria-label="Diff layout">
+                <div className="gb-segmented" role="group" aria-label={t.codeWalkthrough.diffLayoutAriaLabel}>
                   <button
                     type="button"
                     className={`gb-seg-btn ${diffMode === 'split' ? 'gb-seg-btn--active' : ''}`}
                     aria-pressed={diffMode === 'split'}
                     onClick={() => setDiffMode('split')}
                   >
-                    Side-by-side
+                    {t.codeWalkthrough.sideBySideButton}
                   </button>
                   <button
                     type="button"
@@ -399,7 +400,7 @@ export function CodeWalkthroughView({
                     aria-pressed={diffMode === 'unified'}
                     onClick={() => setDiffMode('unified')}
                   >
-                    Unified
+                    {t.codeWalkthrough.unifiedButton}
                   </button>
                 </div>
                 <button
@@ -407,21 +408,21 @@ export function CodeWalkthroughView({
                   className="gb-btn gb-btn--sm"
                   onClick={() => onExport('markdown')}
                 >
-                  Export Markdown
+                  {t.codeWalkthrough.exportMarkdownButton}
                 </button>
                 <button
                   type="button"
                   className="gb-btn gb-btn--sm"
                   onClick={() => onExport('html')}
                 >
-                  Export HTML
+                  {t.codeWalkthrough.exportHtmlButton}
                 </button>
               </div>
             </header>
 
             {activeStop.observations ? (
               <div className="gb-cw-observations" role="note">
-                <strong>Observations:</strong> {activeStop.observations}
+                <strong>{t.codeWalkthrough.observationsLabel}</strong> {activeStop.observations}
               </div>
             ) : null}
 
@@ -453,16 +454,16 @@ export function CodeWalkthroughView({
       </main>
 
       {rightDrawerOpen ? (
-        <aside className="gb-cw-drawer" aria-label="Diagram and Agent Chat">
+        <aside className="gb-cw-drawer" aria-label={t.codeWalkthrough.drawerAriaLabel}>
           <div className="gb-cw-drawer-header">
-            <span>Diagram &amp; Chat</span>
+            <span>{t.codeWalkthrough.drawerHeader}</span>
             <button
               type="button"
               className="gb-btn gb-btn--sm"
-              aria-label="Close Diagram and Chat drawer"
+              aria-label={t.codeWalkthrough.closeDrawerAriaLabel}
               onClick={() => onRightDrawerOpenChange(false)}
             >
-              Close
+              {t.codeWalkthrough.closeDrawerButton}
             </button>
           </div>
 

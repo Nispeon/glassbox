@@ -5,6 +5,7 @@ import type {
   PositionedDiagramEdge,
   PositionedDiagramNode,
 } from '../../core/types.js';
+import { useI18n } from '../i18n/context.js';
 
 export interface FlowDiagramProps {
   layout: DiagramLayout;
@@ -83,6 +84,7 @@ function truncateText(text: string, maxChars: number): string {
 }
 
 export function FlowDiagram({ layout, modalOpen, onModalOpenChange }: FlowDiagramProps) {
+  const { t } = useI18n();
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [isPanning, setIsPanning] = useState(false);
@@ -176,7 +178,7 @@ export function FlowDiagram({ layout, modalOpen, onModalOpenChange }: FlowDiagra
           preserveAspectRatio="xMidYMid meet"
           style={{ display: 'block', width: '100%', height: inModal ? '100%' : 'auto' }}
           role="img"
-          aria-label={layout.title ?? 'Architecture flow diagram'}
+          aria-label={layout.title ?? t.flowDiagram.svgAriaLabelFallback}
         >
           <defs>
             <marker
@@ -348,7 +350,11 @@ export function FlowDiagram({ layout, modalOpen, onModalOpenChange }: FlowDiagra
 
   const renderNodeDetails = () =>
     selectedNode ? (
-      <div className="gb-node-detail" role="region" aria-label="Selected node details">
+      <div
+        className="gb-node-detail"
+        role="region"
+        aria-label={t.flowDiagram.selectedNodeDetailsAriaLabel}
+      >
         <div className="gb-node-detail-header">
           <span>
             {selectedNode.label} ({selectedNode.layer})
@@ -358,7 +364,7 @@ export function FlowDiagram({ layout, modalOpen, onModalOpenChange }: FlowDiagra
             className="gb-btn gb-btn--sm"
             onClick={() => setSelectedNodeId(null)}
           >
-            Dismiss
+            {t.flowDiagram.dismissButton}
           </button>
         </div>
         {selectedNode.note ? (
@@ -376,7 +382,7 @@ export function FlowDiagram({ layout, modalOpen, onModalOpenChange }: FlowDiagra
         <button
           type="button"
           className="gb-btn gb-btn--sm"
-          aria-label="Zoom out"
+          aria-label={t.flowDiagram.zoomOutAriaLabel}
           onClick={() => adjustZoom(-0.2)}
         >
           -
@@ -385,7 +391,7 @@ export function FlowDiagram({ layout, modalOpen, onModalOpenChange }: FlowDiagra
         <button
           type="button"
           className="gb-btn gb-btn--sm"
-          aria-label="Zoom in"
+          aria-label={t.flowDiagram.zoomInAriaLabel}
           onClick={() => adjustZoom(0.2)}
         >
           +
@@ -395,7 +401,7 @@ export function FlowDiagram({ layout, modalOpen, onModalOpenChange }: FlowDiagra
           className="gb-btn gb-btn--sm"
           onClick={resetView}
         >
-          Reset zoom
+          {t.flowDiagram.resetZoomButton}
         </button>
       </div>
       {inModal ? (
@@ -404,7 +410,7 @@ export function FlowDiagram({ layout, modalOpen, onModalOpenChange }: FlowDiagra
           className="gb-btn gb-btn--sm"
           onClick={() => onModalOpenChange(false)}
         >
-          Close diagram
+          {t.flowDiagram.closeDiagramButton}
         </button>
       ) : (
         <button
@@ -412,7 +418,7 @@ export function FlowDiagram({ layout, modalOpen, onModalOpenChange }: FlowDiagra
           className="gb-btn gb-btn--sm"
           onClick={() => onModalOpenChange(true)}
         >
-          Expand diagram
+          {t.flowDiagram.expandDiagramButton}
         </button>
       )}
     </div>
@@ -429,11 +435,11 @@ export function FlowDiagram({ layout, modalOpen, onModalOpenChange }: FlowDiagra
           className="gb-modal-backdrop"
           role="dialog"
           aria-modal="true"
-          aria-label={layout.title ?? 'Expanded Flow Diagram'}
+          aria-label={layout.title ?? t.flowDiagram.expandedDialogAriaLabelFallback}
         >
           <div className="gb-modal">
             <div className="gb-modal-header">
-              <span>{layout.title ?? 'Flow Diagram'}</span>
+              <span>{layout.title ?? t.flowDiagram.modalTitleFallback}</span>
               {renderControls(true)}
             </div>
             <div className="gb-modal-body">

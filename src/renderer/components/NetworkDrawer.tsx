@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { StepRuntimeState } from '../../core/types.js';
+import { useI18n } from '../i18n/context.js';
 
 export interface NetworkDrawerProps {
   step: StepRuntimeState;
@@ -20,6 +21,7 @@ function isErrorStatus(status?: number, errorText?: string): boolean {
 }
 
 export function NetworkDrawer({ step, forceOpen = false }: NetworkDrawerProps) {
+  const { t } = useI18n();
   const drawerRef = useRef<HTMLDivElement | null>(null);
   const [open, setOpen] = useState(forceOpen);
   const [expandedRequests, setExpandedRequests] = useState<Record<string, boolean>>({});
@@ -65,7 +67,7 @@ export function NetworkDrawer({ step, forceOpen = false }: NetworkDrawerProps) {
         onClick={() => setOpen((prev) => !prev)}
       >
         <span className="gb-drawer-title-group">
-          <span>Backend &amp; Network</span>
+          <span>{t.networkDrawer.title}</span>
           <span className="gb-count-badge">{totalCount}</span>
         </span>
         <span aria-hidden="true">{open ? '▾' : '▸'}</span>
@@ -75,15 +77,15 @@ export function NetworkDrawer({ step, forceOpen = false }: NetworkDrawerProps) {
         <div className="gb-drawer-body">
           {step.spec.backendSummary ? (
             <div className="gb-network-section">
-              <div className="gb-section-label">Summary</div>
+              <div className="gb-section-label">{t.networkDrawer.summaryLabel}</div>
               <p className="gb-explanation-text">{step.spec.backendSummary}</p>
             </div>
           ) : null}
 
           <div className="gb-network-section">
-            <div className="gb-section-label">HTTP / GraphQL ({network.length})</div>
+            <div className="gb-section-label">{t.networkDrawer.httpGraphqlLabel(network.length)}</div>
             {network.length === 0 ? (
-              <div className="gb-explanation-text">No requests captured for this step.</div>
+              <div className="gb-explanation-text">{t.networkDrawer.noRequestsCaptured}</div>
             ) : (
               network.map((req) => {
                 const isExpanded = Boolean(expandedRequests[req.id]);
@@ -102,7 +104,7 @@ export function NetworkDrawer({ step, forceOpen = false }: NetworkDrawerProps) {
                           hasError ? 'gb-status-pill--err' : 'gb-status-pill--ok'
                         }`}
                       >
-                        {req.status !== undefined ? String(req.status) : 'ERR'}
+                        {req.status !== undefined ? String(req.status) : t.networkDrawer.errorStatusFallback}
                       </span>
                       <span className="gb-network-url" title={req.url}>
                         {req.url}
@@ -116,24 +118,24 @@ export function NetworkDrawer({ step, forceOpen = false }: NetworkDrawerProps) {
                       <div className="gb-network-payload">
                         {req.errorText ? (
                           <div>
-                            <div className="gb-section-label">Error</div>
+                            <div className="gb-section-label">{t.networkDrawer.errorLabel}</div>
                             <pre className="gb-pre">{req.errorText}</pre>
                           </div>
                         ) : null}
                         {req.requestBody ? (
                           <div>
-                            <div className="gb-section-label">Request Body</div>
+                            <div className="gb-section-label">{t.networkDrawer.requestBodyLabel}</div>
                             <pre className="gb-pre">{formatPayload(req.requestBody)}</pre>
                           </div>
                         ) : null}
                         {req.responseBody ? (
                           <div>
-                            <div className="gb-section-label">Response Body</div>
+                            <div className="gb-section-label">{t.networkDrawer.responseBodyLabel}</div>
                             <pre className="gb-pre">{formatPayload(req.responseBody)}</pre>
                           </div>
                         ) : null}
                         {!req.errorText && !req.requestBody && !req.responseBody ? (
-                          <div className="gb-explanation-text">No body captured.</div>
+                          <div className="gb-explanation-text">{t.networkDrawer.noBodyCaptured}</div>
                         ) : null}
                       </div>
                     ) : null}
@@ -145,7 +147,7 @@ export function NetworkDrawer({ step, forceOpen = false }: NetworkDrawerProps) {
 
           {webSockets.length > 0 ? (
             <div className="gb-network-section">
-              <div className="gb-section-label">WebSockets ({webSockets.length})</div>
+              <div className="gb-section-label">{t.networkDrawer.webSocketsLabel(webSockets.length)}</div>
               {webSockets.map((ws) => (
                 <div key={ws.id} className="gb-code-pointer">
                   <div className="gb-code-pointer-header">
@@ -159,7 +161,7 @@ export function NetworkDrawer({ step, forceOpen = false }: NetworkDrawerProps) {
 
           {consoleLogs.length > 0 ? (
             <div className="gb-network-section">
-              <div className="gb-section-label">Console ({consoleLogs.length})</div>
+              <div className="gb-section-label">{t.networkDrawer.consoleLabel(consoleLogs.length)}</div>
               {consoleLogs.map((entry, idx) => (
                 <div key={`${entry.timestamp}-${idx}`} className="gb-code-pointer">
                   <div className="gb-code-pointer-header">[{entry.level}]</div>
@@ -171,7 +173,7 @@ export function NetworkDrawer({ step, forceOpen = false }: NetworkDrawerProps) {
 
           {codePointers.length > 0 ? (
             <div className="gb-network-section">
-              <div className="gb-section-label">Code Pointers ({codePointers.length})</div>
+              <div className="gb-section-label">{t.networkDrawer.codePointersLabel(codePointers.length)}</div>
               {codePointers.map((ptr, idx) => (
                 <div key={`${ptr.file}-${idx}`} className="gb-code-pointer">
                   <div className="gb-code-pointer-header">

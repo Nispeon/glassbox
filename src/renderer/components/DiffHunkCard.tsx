@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { buildSideBySideRows } from '../../core/git-diff.js';
 import type { DiffFileStatus, DiffLine, ParsedDiffHunk, SideBySideRow } from '../../core/types.js';
+import { useI18n } from '../i18n/context.js';
 
 export type DiffLineSide = 'old' | 'new';
 
@@ -43,14 +44,6 @@ interface ResolvedLineRange {
   maxRow: number;
   barAfterRow: number;
 }
-
-const STATUS_LABELS: Record<DiffFileStatus, string> = {
-  modified: 'Modified',
-  added: 'Added',
-  deleted: 'Deleted',
-  renamed: 'Renamed',
-  binary: 'Binary',
-};
 
 function isEditableElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -139,6 +132,7 @@ export function DiffHunkCard({
   onSelectionStart,
   onAskAboutHunk,
 }: DiffHunkCardProps) {
+  const { t } = useI18n();
   const [selection, setSelection] = useState<InternalSelection | null>(null);
   const dragRef = useRef<{
     hunkIdx: number;
@@ -153,7 +147,7 @@ export function DiffHunkCard({
   const hunksKey = hunks.map((h) => `${h.header}:${h.lines.length}`).join('|');
   const lineRange =
     startLine !== undefined || endLine !== undefined
-      ? `L${startLine ?? 1}–${endLine ?? 'end'}`
+      ? `L${startLine ?? 1}–${endLine ?? t.diffCard.endKeyword}`
       : null;
 
   useEffect(() => {
@@ -314,15 +308,17 @@ export function DiffHunkCard({
       <div
         className="gb-diff-selection-bar"
         role="region"
-        aria-label="Selected diff lines"
+        aria-label={t.diffCard.selectedLinesRegionAriaLabel}
       >
         <div className="gb-diff-selection-info">
           <span className="gb-diff-selection-badge">
             {file}:{rangeLabel}
           </span>
-          {resolved.side === 'old' ? <span className="gb-diff-side-pill">old</span> : null}
+          {resolved.side === 'old' ? (
+            <span className="gb-diff-side-pill">{t.diffCard.oldSidePill}</span>
+          ) : null}
           <span className="gb-diff-selection-hint">
-            Shift+click or drag line numbers to select a range
+            {t.diffCard.selectionHint}
           </span>
         </div>
 
@@ -340,15 +336,15 @@ export function DiffHunkCard({
               })
             }
           >
-            Ask agent about {rangeLabel}
+            {t.diffCard.askAboutRangeButton(rangeLabel)}
           </button>
           <button
             type="button"
             className="gb-btn gb-btn--sm"
-            aria-label="Clear line selection"
+            aria-label={t.diffCard.clearSelectionAriaLabel}
             onClick={() => setSelection(null)}
           >
-            Clear
+            {t.diffCard.clearButton}
           </button>
         </div>
       </div>
@@ -364,9 +360,11 @@ export function DiffHunkCard({
           </span>
           {lineRange ? <span className="gb-diff-line-range">{lineRange}</span> : null}
           <span className={`gb-diff-status gb-diff-status--${status}`}>
-            {STATUS_LABELS[status]}
+            {t.diffCard.statuses[status]}
           </span>
-          {source === 'inline' ? <span className="gb-diff-source">Inline</span> : null}
+          {source === 'inline' ? (
+            <span className="gb-diff-source">{t.diffCard.inlineSource}</span>
+          ) : null}
         </div>
 
         {onAskAboutHunk ? (
@@ -381,7 +379,7 @@ export function DiffHunkCard({
               })
             }
           >
-            Ask agent about this hunk
+            {t.diffCard.askAboutHunkButton}
           </button>
         ) : null}
       </header>
@@ -391,10 +389,10 @@ export function DiffHunkCard({
       {hunks.length === 0 ? (
         <div className="gb-diff-empty">
           {status === 'binary'
-            ? 'Binary file changed (no text diff available).'
+            ? t.diffCard.binaryFileEmpty
             : source === 'missing'
-              ? 'No matching diff hunks found for this reference.'
-              : 'No text hunks changed.'}
+              ? t.diffCard.missingHunksEmpty
+              : t.diffCard.noTextHunksEmpty}
         </div>
       ) : (
         hunks.map((hunk, hunkIdx) => {
@@ -416,7 +414,7 @@ export function DiffHunkCard({
               {mode === 'split' && rows ? (
                 <table
                   className="gb-diff-split-table"
-                  aria-label={`${file} diff hunk ${hunkIdx + 1}`}
+                  aria-label={t.diffCard.tableAriaLabel(file, hunkIdx + 1)}
                 >
                   <tbody>
                     {rows.map((row, rowIdx) => {
@@ -454,9 +452,9 @@ export function DiffHunkCard({
                                 <button
                                   type="button"
                                   className="gb-diff-ln-btn"
-                                  aria-label={`Select old line ${row.left.lineNumber}`}
+                                  aria-label={t.diffCard.selectOldLineAriaLabel(row.left.lineNumber)}
                                   aria-pressed={leftSelected}
-                                  title="Click to select line · Shift+click or drag for range"
+                                  title={t.diffCard.selectLineTitle}
                                   onMouseDown={(e) => handleGutterMouseDown(hunkIdx, 'old', rowIdx, e)}
                                   onClick={(e) => handleGutterClick(hunkIdx, 'old', rowIdx, e)}
                                   onMouseEnter={() => handleDragEnter(hunkIdx, 'old', rowIdx)}
@@ -496,9 +494,9 @@ export function DiffHunkCard({
                                 <button
                                   type="button"
                                   className="gb-diff-ln-btn"
-                                  aria-label={`Select line ${row.right.lineNumber}`}
+                                  aria-label={t.diffCard.selectNewLineAriaLabel(row.right.lineNumber)}
                                   aria-pressed={rightSelected}
-                                  title="Click to select line · Shift+click or drag for range"
+                                  title={t.diffCard.selectLineTitle}
                                   onMouseDown={(e) => handleGutterMouseDown(hunkIdx, 'new', rowIdx, e)}
                                   onClick={(e) => handleGutterClick(hunkIdx, 'new', rowIdx, e)}
                                   onMouseEnter={() => handleDragEnter(hunkIdx, 'new', rowIdx)}
@@ -566,9 +564,9 @@ export function DiffHunkCard({
                               <button
                                 type="button"
                                 className="gb-diff-ln-btn"
-                                aria-label={`Select old line ${line.oldLine}`}
+                                aria-label={t.diffCard.selectOldLineAriaLabel(line.oldLine)}
                                 aria-pressed={isSelected}
-                                title="Click to select line · Shift+click or drag for range"
+                                title={t.diffCard.selectLineTitle}
                                 onMouseDown={(e) =>
                                   handleGutterMouseDown(hunkIdx, 'old', lineIdx, e)
                                 }
@@ -593,9 +591,9 @@ export function DiffHunkCard({
                               <button
                                 type="button"
                                 className="gb-diff-ln-btn"
-                                aria-label={`Select line ${line.newLine}`}
+                                aria-label={t.diffCard.selectNewLineAriaLabel(line.newLine)}
                                 aria-pressed={isSelected}
-                                title="Click to select line · Shift+click or drag for range"
+                                title={t.diffCard.selectLineTitle}
                                 onMouseDown={(e) =>
                                   handleGutterMouseDown(hunkIdx, 'new', lineIdx, e)
                                 }
