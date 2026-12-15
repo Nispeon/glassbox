@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AgentConnectionState, ChatMessage, WalkthroughSessionState } from '../core/types.js';
 import type { LaunchedPrSession } from '../launcher/index.js';
 import { ChatPanel } from './components/ChatPanel.js';
+import { CodeWalkthroughView } from './components/CodeWalkthroughView.js';
+import { GlassboxLogo } from './components/GlassboxLogo.js';
 import { PrLauncherModal } from './components/PrLauncherModal.js';
 import { StepInspector } from './components/StepInspector.js';
 import { TransportBar } from './components/TransportBar.js';
@@ -42,8 +44,35 @@ export function App({ api }: AppProps) {
   const [prLauncherOpen, setPrLauncherOpen] = useState(false);
   const [activeLaunch, setActiveLaunch] = useState<LaunchedPrSession | null>(null);
   const [cleaningWorktree, setCleaningWorktree] = useState(false);
+  const [viewMode, setViewMode] = useState<'live' | 'code'>('live');
+  const [codeDrawerOpen, setCodeDrawerOpen] = useState(false);
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const lastSessionIdRef = useRef<string | null>(null);
+
+  const applyIncomingSession = useCallback((nextState: WalkthroughSessionState | null) => {
+    setSession(nextState);
+    if (!nextState) {
+      lastSessionIdRef.current = null;
+      setViewMode('live');
+      setCodeDrawerOpen(false);
+      return;
+    }
+
+    setUrlInput(nextState.liveUrl);
+    const isNewSession = lastSessionIdRef.current !== nextState.sessionId;
+    lastSessionIdRef.current = nextState.sessionId;
+
+    if (nextState.steps.length === 0 && nextState.codeWalkthrough) {
+      setViewMode('code');
+      if (isNewSession) {
+        setCodeDrawerOpen(false);
+      }
+    } else if (isNewSession) {
+      setViewMode('live');
+      setCodeDrawerOpen(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (!resolvedApi) return;
@@ -51,10 +80,7 @@ export function App({ api }: AppProps) {
     let mounted = true;
     void resolvedApi.getActiveSession().then((initial) => {
       if (!mounted) return;
-      setSession(initial);
-      if (initial) {
-        setUrlInput(initial.liveUrl);
-      }
+      applyIncomingSession(initial);
     });
 
     void resolvedApi.getActivePrLaunch().then((launch) => {
@@ -64,18 +90,18 @@ export function App({ api }: AppProps) {
 
     const unsubscribe = resolvedApi.onSessionUpdate((nextState) => {
       if (!mounted) return;
-      setSession(nextState);
-      setUrlInput(nextState.liveUrl);
+      applyIncomingSession(nextState);
     });
 
     return () => {
       mounted = false;
       unsubscribe();
     };
-  }, [resolvedApi]);
+  }, [resolvedApi, applyIncomingSession]);
 
   const isLiveBrowserVisible =
     session !== null &&
+    viewMode === 'live' &&
     session.viewingSnapshotIndex === null &&
     !diagramModalOpen &&
     !prLauncherOpen;
@@ -123,7 +149,7 @@ export function App({ api }: AppProps) {
     <div className="gb-shell">
       <header className="gb-topbar">
         <div className="gb-brand">
-          <span className="gb-brand-dot" aria-hidden="true" />
+          <GlassboxLogo size={20} />
           <span>Glassbox</span>
           {session?.plan.title ? (
             <span className="gb-plan-title" title={session.plan.title}>
@@ -132,31 +158,72 @@ export function App({ api }: AppProps) {
           ) : null}
         </div>
 
-        <form
-          className="gb-url-form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const raw = urlInput.trim();
-            if (!resolvedApi || !raw) return;
-            const normalized = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(raw) ? raw : `http://${raw}`;
-            setUrlInput(normalized);
-            void resolvedApi.navigateBrowser(normalized);
-          }}
-        >
-          <input
-            type="text"
-            aria-label="Browser URL"
-            className="gb-url-input"
-            placeholder="http://localhost:3000"
-            value={urlInput}
-            onChange={(e) => setUrlInput(e.target.value)}
-          />
-          <button type="submit" className="gb-btn gb-btn--sm">
-            Go
-          </button>
-        </form>
+        {session ? (
+          <div className="gb-segmented" role="tablist" aria-label="Walkthrough view">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'live'}
+              className={`gb-seg-btn ${viewMode === 'live' ? 'gb-seg-btn--active' : ''}`}
+              disabled={session.steps.length === 0}
+              onClick={() => setViewMode('live')}
+            >
+              Live Walkthrough
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'code'}
+              className={`gb-seg-btn ${viewMode === 'code' ? 'gb-seg-btn--active' : ''}`}
+              disabled={!session.codeWalkthrough}
+              onClick={() => setViewMode('code')}
+            >
+              Code Walkthrough
+            </button>
+          </div>
+        ) : null}
+
+        {viewMode === 'live' || !session ? (
+          <form
+            className="gb-url-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const raw = urlInput.trim();
+              if (!resolvedApi || !raw) return;
+              const normalized = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(raw)
+                ? raw
+                : `http://${raw}`;
+              setUrlInput(normalized);
+              void resolvedApi.navigateBrowser(normalized);
+            }}
+          >
+            <input
+              type="text"
+              aria-label="Browser URL"
+              className="gb-url-input"
+              placeholder="http://localhost:3000"
+              value={urlInput}
+              onChange={(e) => setUrlInput(e.target.value)}
+            />
+            <button type="submit" className="gb-btn gb-btn--sm">
+              Go
+            </button>
+          </form>
+        ) : (
+          <div className="gb-topbar-spacer" />
+        )}
 
         <div className="gb-topbar-actions">
+          {viewMode === 'code' && session?.codeWalkthrough ? (
+            <button
+              type="button"
+              className={`gb-btn gb-btn--sm ${codeDrawerOpen ? 'gb-btn--primary' : ''}`}
+              aria-expanded={codeDrawerOpen}
+              onClick={() => setCodeDrawerOpen((prev) => !prev)}
+            >
+              Diagram &amp; Chat
+            </button>
+          ) : null}
           <span
             className={`gb-status-badge ${
               session ? `gb-status-badge--${session.agentState}` : ''
@@ -171,15 +238,17 @@ export function App({ api }: AppProps) {
           >
             Open PR
           </button>
-          <button
-            type="button"
-            className="gb-btn gb-btn--sm"
-            onClick={() => {
-              void resolvedApi?.resetBrowserSession();
-            }}
-          >
-            Reset session
-          </button>
+          {viewMode === 'live' ? (
+            <button
+              type="button"
+              className="gb-btn gb-btn--sm"
+              onClick={() => {
+                void resolvedApi?.resetBrowserSession();
+              }}
+            >
+              Reset session
+            </button>
+          ) : null}
           <button
             type="button"
             className="gb-btn gb-btn--sm gb-btn--danger"
@@ -231,6 +300,52 @@ export function App({ api }: AppProps) {
         </div>
       ) : null}
 
+      {viewMode === 'code' && session ? (
+        <CodeWalkthroughView
+          session={session}
+          rightDrawerOpen={codeDrawerOpen}
+          onRightDrawerOpenChange={setCodeDrawerOpen}
+          diagramModalOpen={diagramModalOpen}
+          onDiagramModalOpenChange={setDiagramModalOpen}
+          onSelectStop={(index) => {
+            if (!resolvedApi) return;
+            void resolvedApi
+              .selectCodeStop(session.sessionId, index)
+              .then((next) => setSession(next));
+          }}
+          onToggleReviewed={(stopId) => {
+            if (!resolvedApi) return;
+            void resolvedApi
+              .toggleCodeStopReviewed(session.sessionId, stopId)
+              .then((next) => setSession(next));
+          }}
+          onExport={(format) => {
+            if (!resolvedApi) return;
+            void resolvedApi.exportCodeWalkthrough(session.sessionId, format);
+          }}
+          onSendMessage={(text) => {
+            if (!resolvedApi) return;
+            void resolvedApi
+              .postUserMessage(session.sessionId, text)
+              .then((msg) => setSession((prev) => appendChatMessage(prev, msg)));
+          }}
+          onJumpToLiveStep={(stepId) => {
+            const targetIndex = session.steps.findIndex((s) => s.spec.id === stepId);
+            setViewMode('live');
+            if (!resolvedApi || targetIndex === -1) return;
+            const targetStep = session.steps[targetIndex];
+            if (targetStep?.snapshot) {
+              void resolvedApi
+                .selectSnapshot(session.sessionId, targetIndex)
+                .then((next) => setSession(next));
+            } else if (session.currentStepIndex !== targetIndex) {
+              void resolvedApi
+                .runStep(session.sessionId, targetIndex)
+                .then((next) => setSession(next));
+            }
+          }}
+        />
+      ) : (
       <div className="gb-main">
         <section className="gb-left-pane" style={{ width: `${leftRatio}%` }}>
           {session ? (
@@ -266,7 +381,13 @@ export function App({ api }: AppProps) {
           <div className="gb-viewport" data-testid="browser-viewport" ref={viewportRef}>
             {session === null ? (
               <div className="gb-empty-state">
-                <h2>No active walkthrough</h2>
+                <div className="gb-empty-brand">
+                  <GlassboxLogo size={40} />
+                  <div>
+                    <div className="gb-empty-tagline">See through every PR.</div>
+                    <h2>No active walkthrough</h2>
+                  </div>
+                </div>
                 <p>
                   Connect your coding agent via MCP so it can start an interactive Glassbox
                   walkthrough of your branch or pull request.
@@ -405,6 +526,7 @@ export function App({ api }: AppProps) {
           )}
         </aside>
       </div>
+      )}
 
       <PrLauncherModal
         open={prLauncherOpen}

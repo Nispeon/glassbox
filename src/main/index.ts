@@ -1,5 +1,7 @@
+import fs from 'node:fs';
+import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { app, BrowserWindow, ipcMain, session, WebContentsView } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, session, WebContentsView } from 'electron';
 import {
   createBridgeServer,
   removeRuntimeConfig,
@@ -7,7 +9,12 @@ import {
   type BridgeServer,
 } from '../bridge/index.js';
 import { createCdpBrowserDriver } from '../browser/index.js';
-import { createWalkthroughEngine, type WalkthroughEngine } from '../core/index.js';
+import {
+  createWalkthroughEngine,
+  exportCodeWalkthroughToHtml,
+  exportCodeWalkthroughToMarkdown,
+  type WalkthroughEngine,
+} from '../core/index.js';
 import {
   createGitHubGhProvider,
   createPrLauncher,
@@ -18,8 +25,12 @@ import {
   type RemotePrProvider,
   type RemotePrSummary,
 } from '../launcher/index.js';
-import type { BrowserViewportBounds } from '../renderer/ipc-types.js';
+import type {
+  BrowserViewportBounds,
+  CodeWalkthroughExportFormat,
+} from '../renderer/ipc-types.js';
 import { createElectronCdpAdapter } from './electron-cdp-adapter.js';
+import { createLocalGitDiffProvider } from './git-diff-reader.js';
 import { isTrustedLocalHost } from './trusted-hosts.js';
 
 function parseNonNegativeInt(raw: string | undefined, fallback: number): number {
@@ -69,6 +80,7 @@ async function createAppWindow(): Promise<void> {
   });
 
   const preloadPath = path.join(__dirname, '../preload/index.cjs');
+  const iconPath = path.join(__dirname, '../../build/icon.png');
 
   mainWindow = new BrowserWindow({
     width: 1440,
@@ -76,7 +88,8 @@ async function createAppWindow(): Promise<void> {
     minWidth: 960,
     minHeight: 620,
     title: 'Glassbox',
-    backgroundColor: '#0b0f17',
+    backgroundColor: '#07111a',
+    ...(fs.existsSync(iconPath) ? { icon: iconPath } : {}),
     webPreferences: {
       preload: preloadPath,
       contextIsolation: true,
@@ -101,7 +114,7 @@ async function createAppWindow(): Promise<void> {
   const cdpAdapter = createElectronCdpAdapter(browserView.webContents);
   const browser = createCdpBrowserDriver(cdpAdapter, {
     actionTimeoutMs: parsePositiveInt(process.env.GLASSBOX_ACTION_TIMEOUT_MS, 10_000),
-    telegraphMs: parseNonNegativeInt(process.env.GLASSBOX_TELEGRAPH_MS, 450),
+    telegraphMs: parseNonNegativeInt(process.env.GLASSBOX_TELEGRAPH_MS, 2000),
     screenshotFallback: async () => {
       if (!browserView) return undefined;
       const image = await browserView.webContents.capturePage();
@@ -111,6 +124,7 @@ async function createAppWindow(): Promise<void> {
 
   const engine: WalkthroughEngine = createWalkthroughEngine({
     browser,
+    gitDiffProvider: createLocalGitDiffProvider(),
     idlePauseMs: parsePositiveInt(process.env.GLASSBOX_IDLE_PAUSE_MS, 5 * 60 * 1000),
     defaultAwaitTimeoutMs: parsePositiveInt(process.env.GLASSBOX_AWAIT_TIMEOUT_MS, 45_000),
     defaultHeartbeatMs: parsePositiveInt(process.env.GLASSBOX_HEARTBEAT_MS, 10_000),
@@ -183,6 +197,52 @@ function registerIpcHandlers(
   );
   ipcMain.handle('glassbox:return-to-live', (_e, sessionId: string) =>
     engine.returnToLive(sessionId),
+  );
+  ipcMain.handle('glassbox:select-code-stop', (_e, sessionId: string, index: number) =>
+    engine.selectCodeStop(sessionId, index),
+  );
+  ipcMain.handle(
+    'glassbox:toggle-code-stop-reviewed',
+    (_e, sessionId: string, stopId: string) =>
+      engine.toggleCodeStopReviewed(sessionId, stopId),
+  );
+  ipcMain.handle(
+    'glassbox:export-code-walkthrough',
+    async (_e, sessionId: string, format: CodeWalkthroughExportFormat) => {
+      const state = engine.getState(sessionId);
+      const cw = state.codeWalkthrough;
+      if (!cw) {
+        throw new Error(`No code walkthrough attached to session "${sessionId}"`);
+      }
+
+      const slug =
+        cw.plan.title
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '') || 'code-walkthrough';
+      const ext = format === 'html' ? 'html' : 'md';
+      const filename = `${slug}-walkthrough.${ext}`;
+      const content =
+        format === 'html'
+          ? exportCodeWalkthroughToHtml(cw)
+          : exportCodeWalkthroughToMarkdown(cw);
+
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        const result = await dialog.showSaveDialog(mainWindow, {
+          defaultPath: filename,
+          filters:
+            format === 'html'
+              ? [{ name: 'HTML Document', extensions: ['html'] }]
+              : [{ name: 'Markdown Document', extensions: ['md'] }],
+        });
+        if (!result.canceled && result.filePath) {
+          await writeFile(result.filePath, content, 'utf8');
+          return { filename, content, savedPath: result.filePath };
+        }
+      }
+
+      return { filename, content };
+    },
   );
   ipcMain.handle('glassbox:post-user-message', (_e, sessionId: string, text: string) =>
     engine.postUserMessage(sessionId, text),

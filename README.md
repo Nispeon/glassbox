@@ -1,6 +1,8 @@
-# Glassbox
-
-**Interactive visual PR walkthrough player for AI-assisted web development.**
+<div align="center">
+  <img src="./docs/assets/logo.svg" alt="Glassbox logo" width="72" height="72" />
+  <h1>Glassbox</h1>
+  <p><strong>See through every PR. Interactive visual walkthroughs for AI-built web apps.</strong></p>
+</div>
 
 Glassbox pairs a native embedded Chromium browser with step-by-step playback, auto-captured backend network/WebSocket traffic, step-synced animated architecture diagrams, and a **harness-agnostic MCP chat**—so you can test and understand what your coding agents built without reading walls of markdown.
 
@@ -25,9 +27,23 @@ Instead of reading a 400-line markdown walkthrough or manually clicking through 
 
 ## Screenshots
 
-| Live Walkthrough + Animated Flow Diagram + Chat | Backend & Network CDP Capture |
+| Live Walkthrough + Animated Flow Diagram + Chat | Code Walkthrough (Full-Window Side-by-Side) |
 | --- | --- |
-| ![Live walkthrough with animated flow diagram and chat](./docs/assets/screenshot-walkthrough.png) | ![Backend and network drawer capturing POST 201 JSON payload](./docs/assets/screenshot-backend-network.png) |
+| ![Live walkthrough with animated flow diagram and chat](./docs/assets/screenshot-walkthrough.png) | ![Full-window side-by-side Code Walkthrough](./docs/assets/screenshot-code-walkthrough.png) |
+
+| Backend & Network CDP Capture | Expanded Animated Flow Diagram |
+| --- | --- |
+| ![Backend and network drawer capturing POST 201 JSON payload](./docs/assets/screenshot-backend-network.png) | ![Expanded 5-layer animated flow diagram modal](./docs/assets/screenshot-diagram-modal.png) |
+
+## Documentation
+
+Explore detailed, screenshot-backed feature guides in [`docs/`](./docs/README.md):
+
+- [Live Browser Walkthrough](./docs/live-walkthrough.md) — embedded Chromium playback, spotlights, Snapshot Review, and custom local hosts
+- [Code Walkthrough (Side-by-Side PR Review)](./docs/code-walkthrough.md) — full-window narrative multi-file diffs, tags, Observations, diff coverage, and Markdown/HTML export
+- [Remote PR Launcher (GitHub `gh` + Isolated Worktrees)](./docs/remote-pr-launcher.md) — browse open GitHub PRs via `gh`, launch dev servers & agents in isolated git worktrees, and clean up in 1 click
+- [Animated Flow Diagrams & Backend CDP Inspection](./docs/diagrams-and-backend.md) — 5-layer animated flow graphs and zero-setup HTTP/WS capture
+- [Harness-Agnostic MCP & Live Agent Chat](./docs/mcp-and-chat.md) — connecting Claude Code, OpenCode, Antigravity, Codex, and live off-script control
 
 ---
 
@@ -134,8 +150,10 @@ Then just ask your agent: *"Walk me through this PR in Glassbox against http://l
 | Name | Type | Purpose |
 | --- | --- | --- |
 | `pr-walkthrough` | Prompt | Guided prompt to turn the current branch diff into a Glassbox walkthrough |
-| `walkthrough_create` | Tool | Create and open a structured walkthrough plan + animated diagram |
-| `walkthrough_edit_plan` | Tool | Add, update, reorder, or remove steps, explanations, or diagrams mid-session |
+| `walkthrough_create` | Tool | Create and open a structured live browser walkthrough plan + animated diagram |
+| `walkthrough_edit_plan` | Tool | Add, update, reorder, or remove live steps, explanations, or diagrams mid-session |
+| `code_walkthrough_create` | Tool | Create or attach a narrative multi-file side-by-side Code Walkthrough from `git diff` |
+| `code_walkthrough_edit` | Tool | Add, update, reorder, or remove Code Walkthrough stops mid-session |
 | `walkthrough_run_next_step` | Tool | Advance to the next step programmatically |
 | `walkthrough_reply` | Tool | Send a text message into the Glassbox chat panel |
 | `walkthrough_await_user` | Tool | Listen for user chat messages (with MCP progress heartbeats & safe timeout) |
@@ -173,7 +191,7 @@ GLASSBOX_TRUSTED_HOSTS="app.dev,*.staging.internal" npm start
 | Env var | Default | Purpose |
 | --- | --- | --- |
 | `GLASSBOX_TRUSTED_HOSTS` | *(empty)* | Extra comma-separated hostnames or `*.domain` wildcards to trust for local self-signed HTTPS certs |
-| `GLASSBOX_TELEGRAPH_MS` | `450` | Pre-action spotlight preview delay in milliseconds before clicks (`0` disables delay) |
+| `GLASSBOX_TELEGRAPH_MS` | `2000` | Pre-action spotlight preview delay in milliseconds before UI actions (`0` disables delay) |
 | `GLASSBOX_AWAIT_TIMEOUT_MS` | `45000` | Default `walkthrough_await_user` long-poll window |
 | `GLASSBOX_IDLE_PAUSE_MS` | `300000` | Inactivity timeout before auto-pausing an agent listener |
 

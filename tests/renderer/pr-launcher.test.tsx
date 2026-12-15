@@ -66,6 +66,15 @@ function makeFakeApi(opts?: {
     returnToLive: vi.fn(async () => {
       throw new Error('not stubbed');
     }),
+    selectCodeStop: vi.fn(async () => {
+      throw new Error('not stubbed');
+    }),
+    toggleCodeStopReviewed: vi.fn(async () => {
+      throw new Error('not stubbed');
+    }),
+    exportCodeWalkthrough: vi.fn(async () => {
+      throw new Error('not stubbed');
+    }),
     postUserMessage: vi.fn(async () => {
       throw new Error('not stubbed');
     }),
@@ -180,7 +189,9 @@ describe('Remote PR Launcher UI', () => {
 
     // Empty state also exposes an Open PR button
     const emptyState = await screen.findByText(/no active walkthrough/i);
-    const openPrBtn = within(emptyState.parentElement!).getByRole('button', { name: /open pr/i });
+    const openPrBtn = within(emptyState.closest('.gb-empty-state')!).getByRole('button', {
+      name: /open pr/i,
+    });
     await user.click(openPrBtn);
 
     const dialog = await screen.findByRole('dialog', { name: /remote pr launcher/i });

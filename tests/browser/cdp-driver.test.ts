@@ -538,6 +538,102 @@ describe('createCdpBrowserDriver', () => {
     expect(afterHideCount).toBe(0);
   });
 
+  it('supports highlight step action, scroll-into-view, multi-element numbered spotlights, and append mode', async () => {
+    await driver.goto('/');
+
+    // 1. Multi-element highlightMany draws numbered spotlights for every target simultaneously
+    await driver.highlightMany([
+      { locator: { by: 'role', role: 'button', name: 'Submit Order' }, label: 'Submit button' },
+      { locator: { by: 'testId', testId: 'console-btn' }, label: 'Console trigger' },
+    ]);
+
+    const multiInfo = await page.evaluate(() => {
+      const els = Array.from(document.querySelectorAll('[data-glassbox-spotlight="true"]'));
+      return els.map((el) => ({
+        index: el.getAttribute('data-glassbox-spotlight-index'),
+        text: el.textContent ?? '',
+      }));
+    });
+    expect(multiInfo).toHaveLength(2);
+    expect(multiInfo[0]?.index).toBe('1');
+    expect(multiInfo[0]?.text).toContain('Submit button');
+    expect(multiInfo[1]?.index).toBe('2');
+    expect(multiInfo[1]?.text).toContain('Console trigger');
+
+    // Hiding only the first target removes only its spotlight, keeping the second active
+    await page.evaluate(() => {
+      const btn = Array.from(document.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('Submit Order'),
+      ) as HTMLElement;
+      btn.style.display = 'none';
+    });
+    await page.waitForTimeout(100);
+    const remainingAfterPartialHide = await page.evaluate(() => {
+      const els = Array.from(document.querySelectorAll('[data-glassbox-spotlight="true"]'));
+      return els.map((el) => el.textContent ?? '');
+    });
+    expect(remainingAfterPartialHide).toHaveLength(1);
+    expect(remainingAfterPartialHide[0]).toContain('Console trigger');
+
+    // 2. Append mode adds another spotlight without clearing existing ones
+    await driver.highlight(
+      { by: 'label', label: 'Email Address' },
+      'Email input',
+      { append: true },
+    );
+    const afterAppendCount = await page.evaluate(
+      () => document.querySelectorAll('[data-glassbox-spotlight="true"]').length,
+    );
+    expect(afterAppendCount).toBe(2);
+
+    // clearHighlight clears every active spotlight
+    await driver.clearHighlight();
+    expect(
+      await page.evaluate(
+        () => document.querySelectorAll('[data-glassbox-spotlight="true"]').length,
+      ),
+    ).toBe(0);
+
+    // 3. Action type 'highlight' scrolls an off-screen element into view and spotlights it without clicking
+    await page.evaluate(() => {
+      const spacer = document.createElement('div');
+      spacer.style.height = '2200px';
+      document.body.appendChild(spacer);
+
+      const target = document.createElement('button');
+      target.setAttribute('data-testid', 'offscreen-callout');
+      target.textContent = 'Far Below Card';
+      target.dataset.clicked = 'false';
+      target.addEventListener('click', () => {
+        target.dataset.clicked = 'true';
+      });
+      document.body.appendChild(target);
+      window.scrollTo(0, 0);
+    });
+
+    await driver.performAction({
+      type: 'highlight',
+      locator: { by: 'testId', testId: 'offscreen-callout' },
+      label: 'Look down here',
+    });
+
+    const offscreenResult = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="offscreen-callout"]') as HTMLElement;
+      const rect = el.getBoundingClientRect();
+      const ring = document.querySelector('[data-glassbox-spotlight="true"]') as HTMLElement | null;
+      return {
+        scrollY: window.scrollY,
+        inViewport: rect.top >= 0 && rect.bottom <= window.innerHeight,
+        clicked: el.dataset.clicked,
+        ringText: ring?.textContent ?? '',
+      };
+    });
+    expect(offscreenResult.scrollY).toBeGreaterThan(1000);
+    expect(offscreenResult.inViewport).toBe(true);
+    expect(offscreenResult.clicked).toBe('false');
+    expect(offscreenResult.ringText).toContain('Look down here');
+  });
+
   it('telegraphs the spotlight before clicking and emits a click ripple when telegraphMs > 0', async () => {
     const telegraphedDriver = createCdpBrowserDriver(adaptPlaywrightCdp(cdp), {
       resolveUrl: (u) => (u.startsWith('/') ? `${server.baseUrl}${u}` : u),
@@ -581,6 +677,69 @@ describe('createCdpBrowserDriver', () => {
     expect(elapsed).toBeGreaterThanOrEqual(190);
     expect(observed.click?.hadSpotlight).toBe(true);
     expect(observed.rippleCount).toBe(1);
+  });
+
+  it('holds the full telegraphMs spotlight before fill and select without capping at 300ms', async () => {
+    const telegraphedDriver = createCdpBrowserDriver(adaptPlaywrightCdp(cdp), {
+      resolveUrl: (u) => (u.startsWith('/') ? `${server.baseUrl}${u}` : u),
+      actionTimeoutMs: 5000,
+      telegraphMs: 360,
+    });
+
+    await telegraphedDriver.goto('/');
+
+    await page.evaluate(() => {
+      const email = document.getElementById('email-input')!;
+      const role = document.getElementById('role-select')!;
+      const win = window as unknown as {
+        __telegraphObserved?: { fillHadSpotlight?: boolean; selectHadSpotlight?: boolean };
+      };
+      win.__telegraphObserved = {};
+      email.addEventListener('input', () => {
+        win.__telegraphObserved!.fillHadSpotlight =
+          document.querySelectorAll('[data-glassbox-spotlight="true"]').length === 1;
+      });
+      role.addEventListener('change', () => {
+        win.__telegraphObserved!.selectHadSpotlight =
+          document.querySelectorAll('[data-glassbox-spotlight="true"]').length === 1;
+      });
+    });
+
+    const fillStart = Date.now();
+    await telegraphedDriver.performAction(
+      {
+        type: 'fill',
+        locator: { by: 'label', label: 'Email Address' },
+        value: 'grace@glassbox.dev',
+      },
+      { spotlightLabel: 'Enter email' },
+    );
+    const fillElapsed = Date.now() - fillStart;
+
+    const selectStart = Date.now();
+    await telegraphedDriver.performAction(
+      {
+        type: 'select',
+        locator: { by: 'label', label: 'Account Role' },
+        value: 'admin',
+      },
+      { spotlightLabel: 'Choose role' },
+    );
+    const selectElapsed = Date.now() - selectStart;
+
+    const observed = await page.evaluate(
+      () =>
+        (
+          window as unknown as {
+            __telegraphObserved?: { fillHadSpotlight?: boolean; selectHadSpotlight?: boolean };
+          }
+        ).__telegraphObserved,
+    );
+
+    expect(fillElapsed).toBeGreaterThanOrEqual(330);
+    expect(selectElapsed).toBeGreaterThanOrEqual(330);
+    expect(observed?.fillHadSpotlight).toBe(true);
+    expect(observed?.selectHadSpotlight).toBe(true);
   });
 
   it('captures PNG screenshots and concise DOM snapshots', async () => {

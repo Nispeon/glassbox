@@ -138,6 +138,15 @@ function createFakeApi(initialSession: WalkthroughSessionState | null = null) {
     returnToLive: vi.fn(async () => {
       throw new Error('returnToLive not stubbed');
     }),
+    selectCodeStop: vi.fn(async () => {
+      throw new Error('selectCodeStop not stubbed');
+    }),
+    toggleCodeStopReviewed: vi.fn(async () => {
+      throw new Error('toggleCodeStopReviewed not stubbed');
+    }),
+    exportCodeWalkthrough: vi.fn(async () => {
+      throw new Error('exportCodeWalkthrough not stubbed');
+    }),
     postUserMessage: vi.fn(async () => {
       throw new Error('postUserMessage not stubbed');
     }),
@@ -744,5 +753,31 @@ describe('Glassbox Renderer App', () => {
         expect.objectContaining({ inline: 'center', block: 'nearest' }),
       );
     });
+  });
+
+  it('renders the Glassbox brand logo in the top bar and empty state with the tagline', async () => {
+    const { api, emitSessionUpdate } = createFakeApi(null);
+    const { container } = render(<App api={api} />);
+
+    expect(await screen.findByText('See through every PR.')).toBeInTheDocument();
+
+    const topbarLogo = container.querySelector('.gb-brand svg[aria-hidden="true"]');
+    expect(topbarLogo).toBeInTheDocument();
+    expect(topbarLogo).toHaveAttribute('width', '20');
+    expect(topbarLogo).toHaveAttribute('height', '20');
+    expect(container.querySelector('.gb-brand-dot')).not.toBeInTheDocument();
+
+    const emptyStateLogo = container.querySelector('.gb-empty-state svg[aria-hidden="true"]');
+    expect(emptyStateLogo).toBeInTheDocument();
+    expect(emptyStateLogo).toHaveAttribute('width', '40');
+    expect(emptyStateLogo).toHaveAttribute('height', '40');
+
+    act(() => {
+      emitSessionUpdate(makeSession());
+    });
+
+    expect(await screen.findByText('Add checkout promo validation')).toBeInTheDocument();
+    expect(container.querySelector('.gb-brand svg[aria-hidden="true"]')).toBeInTheDocument();
+    expect(container.querySelector('.gb-empty-state')).not.toBeInTheDocument();
   });
 });

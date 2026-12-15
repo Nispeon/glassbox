@@ -17,10 +17,10 @@ const LAYER_STYLES: Record<
   { fill: string; stroke: string; badgeBg: string; badgeText: string }
 > = {
   browser: {
-    fill: '#13213a',
-    stroke: '#3b82f6',
-    badgeBg: 'rgba(59, 130, 246, 0.22)',
-    badgeText: '#93c5fd',
+    fill: '#0c2338',
+    stroke: '#0ea5e9',
+    badgeBg: 'rgba(14, 165, 233, 0.22)',
+    badgeText: '#7dd3fc',
   },
   api: {
     fill: '#102834',
@@ -188,7 +188,7 @@ export function FlowDiagram({ layout, modalOpen, onModalOpenChange }: FlowDiagra
               markerHeight="6"
               orient="auto-start-reverse"
             >
-              <path d="M 0 1 L 10 5 L 0 9 z" fill="#60a5fa" />
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8" />
             </marker>
             <marker
               id={idleArrowId}
@@ -220,8 +220,8 @@ export function FlowDiagram({ layout, modalOpen, onModalOpenChange }: FlowDiagra
                   <path
                     d={geom.path}
                     fill="none"
-                    stroke="#3b82f6"
-                    strokeOpacity={0.3}
+                    stroke="#0ea5e9"
+                    strokeOpacity={0.32}
                     strokeWidth={6}
                     filter={`url(#${glowFilterId})`}
                   />
@@ -230,14 +230,14 @@ export function FlowDiagram({ layout, modalOpen, onModalOpenChange }: FlowDiagra
                 <path
                   d={geom.path}
                   fill="none"
-                  stroke={edge.active ? '#60a5fa' : '#475569'}
+                  stroke={edge.active ? '#38bdf8' : '#475569'}
                   strokeWidth={edge.active ? 2.4 : 1.6}
                   className={edge.animated ? 'gb-flow-edge-animated' : undefined}
                   markerEnd={`url(#${edge.active ? activeArrowId : idleArrowId})`}
                 />
 
                 {edge.animated ? (
-                  <circle r={4} fill="#93c5fd" filter={`url(#${glowFilterId})`}>
+                  <circle r={4} fill="#bae6fd" filter={`url(#${glowFilterId})`}>
                     <animateMotion dur="1.6s" repeatCount="indefinite" path={geom.path} />
                   </circle>
                 ) : null}
@@ -250,15 +250,15 @@ export function FlowDiagram({ layout, modalOpen, onModalOpenChange }: FlowDiagra
                       width={Math.min(144, edge.label.length * 7.2 + 16)}
                       height={18}
                       rx={4}
-                      fill="#0d1117"
-                      stroke={edge.active ? '#3b82f6' : '#334155'}
+                      fill="#050c14"
+                      stroke={edge.active ? '#0ea5e9' : '#1c3247'}
                       strokeWidth={1}
                     />
                     <text
                       textAnchor="middle"
                       dominantBaseline="central"
                       fontSize={10}
-                      fill={edge.active ? '#bfdbfe' : '#94a3b8'}
+                      fill={edge.active ? '#bae6fd' : '#94a3b8'}
                     >
                       {truncateText(edge.label, 20)}
                     </text>

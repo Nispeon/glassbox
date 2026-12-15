@@ -22,6 +22,7 @@ import type {
   DiagramSpec,
   ElementLocator,
   StepAction,
+  StepHighlightSpec,
   UserEventResult,
   WalkthroughPlan,
 } from '../../src/core/types.js';
@@ -47,8 +48,11 @@ function createFakeBrowser() {
         currentUrl = action.url;
       }
     },
-    async highlight(locator: ElementLocator, label?: string) {
-      calls.push({ method: 'highlight', args: [locator, label] });
+    async highlight(locator: ElementLocator, label?: string, opts?: { append?: boolean }) {
+      calls.push({ method: 'highlight', args: opts ? [locator, label, opts] : [locator, label] });
+    },
+    async highlightMany(targets: StepHighlightSpec[]) {
+      calls.push({ method: 'highlightMany', args: [targets] });
     },
     async clearHighlight() {
       calls.push({ method: 'clearHighlight', args: [] });
@@ -363,12 +367,18 @@ describe('mcp-server end-to-end over InMemoryTransport + localhost HTTP bridge',
     autoLaunchOnCreate?: boolean;
     defaultAwaitTimeoutMs?: number;
     defaultHeartbeatMs?: number;
+    gitDiffProvider?: (opts: {
+      repoPath: string;
+      baseRef?: string;
+      headRef?: string;
+    }) => Promise<string>;
   }) {
     const fakeBrowser = createFakeBrowser();
     const engine = createWalkthroughEngine({
       browser: fakeBrowser.driver,
       defaultAwaitTimeoutMs: opts?.defaultAwaitTimeoutMs ?? 400,
       defaultHeartbeatMs: opts?.defaultHeartbeatMs ?? 30,
+      ...(opts?.gitDiffProvider ? { gitDiffProvider: opts.gitDiffProvider } : {}),
     });
     const bridge = createBridgeServer({ engine, browser: fakeBrowser.driver });
 
@@ -654,6 +664,27 @@ describe('mcp-server end-to-end over InMemoryTransport + localhost HTTP bridge',
         label: 'Updated total',
       },
     });
+    await client.callTool({
+      name: 'browser_highlight',
+      arguments: {
+        locator: { by: 'testId', testId: 'discount-pill' },
+        label: '20% off',
+        append: true,
+      },
+    });
+    await client.callTool({
+      name: 'browser_highlight',
+      arguments: {
+        targets: [
+          { locator: { by: 'testId', testId: 'summary-card' }, label: 'Order summary' },
+          { locator: { by: 'testId', testId: 'ws-feed' }, label: 'Live updates' },
+        ],
+      },
+    });
+    await client.callTool({
+      name: 'browser_clear_highlight',
+      arguments: {},
+    });
 
     fakeBrowser.setDomSummary('<main><h1>Cart</h1></main>');
     const snapResult = await client.callTool({
@@ -703,6 +734,23 @@ describe('mcp-server end-to-end over InMemoryTransport + localhost HTTP bridge',
           method: 'highlight',
           args: [{ by: 'text', text: 'Order Total' }, 'Updated total'],
         },
+        {
+          method: 'highlight',
+          args: [{ by: 'testId', testId: 'discount-pill' }, '20% off', { append: true }],
+        },
+        {
+          method: 'highlightMany',
+          args: [
+            [
+              { locator: { by: 'testId', testId: 'summary-card' }, label: 'Order summary' },
+              { locator: { by: 'testId', testId: 'ws-feed' }, label: 'Live updates' },
+            ],
+          ],
+        },
+        {
+          method: 'clearHighlight',
+          args: [],
+        },
       ]),
     );
   });
@@ -714,6 +762,8 @@ describe('mcp-server end-to-end over InMemoryTransport + localhost HTTP bridge',
     expect(instructions).toContain('walkthrough_create');
     expect(instructions).toContain('walkthrough_await_user');
     expect(instructions).toContain('walkthrough_reply');
+    expect(instructions).toContain('code_walkthrough_create');
+    expect(instructions).toContain('key-change');
 
     const { prompts } = await client.listPrompts();
     expect(prompts.map((p) => p.name)).toContain('pr-walkthrough');
@@ -731,6 +781,106 @@ describe('mcp-server end-to-end over InMemoryTransport + localhost HTTP bridge',
     expect(text).toContain('http://localhost:4000');
     expect(text).toContain('checkout validation');
     expect(text).toContain('walkthrough_create');
+    expect(text).toContain('code_walkthrough_create');
+  });
+
+  it('supports code_walkthrough_create and code_walkthrough_edit over MCP and HTTP bridge', async () => {
+    const rawDiff = [
+      'diff --git a/src/checkout.ts b/src/checkout.ts',
+      '--- a/src/checkout.ts',
+      '+++ b/src/checkout.ts',
+      '@@ -1,2 +1,3 @@',
+      ' export function checkout() {',
+      '+  validatePromo();',
+      ' }',
+      'diff --git a/src/audit.ts b/src/audit.ts',
+      '--- a/src/audit.ts',
+      '+++ b/src/audit.ts',
+      '@@ -1,1 +1,2 @@',
+      ' export const audit = true;',
+      '+export const level = "info";',
+    ].join('\n');
+
+    const { client, engine } = await setupHarness({
+      gitDiffProvider: async () => rawDiff,
+    });
+
+    const createRes = await client.callTool({
+      name: 'code_walkthrough_create',
+      arguments: {
+        title: 'Checkout Code Review',
+        summary: 'Narrative walkthrough of promo validation',
+        repoPath: '/tmp/repo',
+        baseRef: 'main',
+        headRef: 'HEAD',
+        stops: [
+          {
+            id: 'cw-1',
+            title: 'Validate promo before charge',
+            tag: 'key-change',
+            summary: 'Runs validatePromo() in checkout.',
+            observations: 'Throws synchronously if invalid.',
+            hunks: [{ file: 'src/checkout.ts', startLine: 1, endLine: 3 }],
+          },
+        ],
+      },
+    });
+
+    const created = parseToolJson<{
+      sessionId: string;
+      stateSummary: {
+        title: string;
+        stepCount: number;
+        codeWalkthrough?: {
+          stopCount: number;
+          coverage: { coveredFiles: number; totalFiles: number };
+        };
+      };
+    }>(createRes as { content: Array<{ type: string; text?: string }> });
+
+    expect(created.sessionId).toBeTruthy();
+    expect(created.stateSummary.stepCount).toBe(0);
+    expect(created.stateSummary.codeWalkthrough).toMatchObject({
+      stopCount: 1,
+      coverage: { coveredFiles: 1, totalFiles: 2 },
+    });
+
+    const editRes = await client.callTool({
+      name: 'code_walkthrough_edit',
+      arguments: {
+        sessionId: created.sessionId,
+        ops: [
+          {
+            op: 'add_stop',
+            stop: {
+              id: 'cw-2',
+              title: 'Audit level constant',
+              tag: 'context',
+              summary: 'Sets default audit level.',
+              hunks: [{ file: 'src/audit.ts' }],
+            },
+          },
+        ],
+      },
+    });
+
+    const edited = parseToolJson<{
+      stateSummary: {
+        codeWalkthrough?: {
+          stopCount: number;
+          coverage: { coveredFiles: number; totalFiles: number };
+        };
+      };
+    }>(editRes as { content: Array<{ type: string; text?: string }> });
+
+    expect(edited.stateSummary.codeWalkthrough).toMatchObject({
+      stopCount: 2,
+      coverage: { coveredFiles: 2, totalFiles: 2 },
+    });
+
+    const state = engine.getState(created.sessionId);
+    expect(state.codeWalkthrough?.stops).toHaveLength(2);
+    expect(state.codeWalkthrough?.uncoveredFiles).toEqual([]);
   });
 
   it('recovers Linux display and D-Bus env vars when MCP client strips them before launching Electron', () => {
