@@ -197,46 +197,38 @@ export const en: TranslationCatalog = {
     backButton: 'Back',
     finishButton: 'Finish',
     nextButton: 'Next',
+    tryItBadge: 'Try it',
+    quickActionTestInvalidPromo: 'Try: "test invalid promo"',
     steps: {
-      'live-viewport': {
-        title: 'Live Embedded Browser & Spotlights',
+      'run-next-step': {
+        title: 'Run a live step',
         description:
-          'Glassbox runs your local app right inside the walkthrough and draws pulsing Ocean Blue spotlights (with numbered badges) directly on the UI elements changed by the PR.',
-      },
-      'transport-bar': {
-        title: 'Step Transport & Frozen Snapshots',
-        description:
-          "Click Run next step to advance through the agent's plan, Replay from Step 1 to restart, or click any completed step pill to inspect its frozen snapshot without losing your live browser.",
+          'Click Run next step to execute the action live and watch the spotlight & flow animate.',
       },
       'flow-diagram': {
-        title: 'Animated 5-Layer Flow Diagram',
+        title: 'Explore the animated backend flow',
         description:
-          'Watch the backend path animate from Browser → API → Service → DB → External at every step. Click nodes for file links and notes, zoom/pan, or click Expand diagram for a full-screen view.',
+          'Click any glowing node in the 5-layer diagram to inspect its file reference and notes.',
       },
       'network-drawer': {
-        title: 'Backend, Network & Code Pointers',
+        title: 'Inspect captured HTTP & WebSockets',
         description:
-          'Automatically captures real HTTP requests/responses, JSON payloads, WebSocket frames, console logs, and direct code pointers for each step.',
+          'Click any request to expand its live JSON payload, WebSocket frames, and code pointers.',
       },
       'agent-chat': {
-        title: 'Live Interactive Agent Chat',
+        title: 'Chat live with the agent',
         description:
-          'Ask questions about any step, request off-script edge-case tests (try typing "test invalid promo" or "test express"), or ask the agent to patch the walkthrough plan live.',
+          'Ask a question here, or trigger an off-script browser test in one click.',
       },
-      'view-switcher': {
-        title: 'Live ↔ Code Walkthrough Switcher',
+      'code-tab': {
+        title: 'Switch to Code Walkthrough',
         description:
-          'Flip seamlessly between the live browser walkthrough and a full-window narrative Code Walkthrough of the PR diff.',
-      },
-      'code-stops-rail': {
-        title: 'Narrative Stops & Diff Coverage',
-        description:
-          'Review code changes in logical story order across multiple files, with Key change / Context tags, reviewed progress, diff coverage, and a bucket for uncovered mechanical edits.',
+          'Click Code Walkthrough to review the PR diff in logical narrative order.',
       },
       'code-diff-stage': {
-        title: 'Side-by-Side Diff & GitHub-Style Line Selection',
+        title: 'Select lines like GitHub',
         description:
-          'Compare changes side-by-side or unified. Click, Shift+click, or drag any line numbers to ask your coding agent a targeted question about those exact lines, or export Markdown/HTML.',
+          'Click or Shift+click any line numbers to ask the agent about those exact lines.',
       },
     },
   },

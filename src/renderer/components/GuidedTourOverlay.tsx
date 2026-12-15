@@ -8,6 +8,19 @@ export interface GuidedTourOverlayProps {
   stepIndex: number;
   onStepIndexChange: (index: number) => void;
   onClose: () => void;
+  onQuickAction?: (message: string) => void;
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  const tag = target.tagName;
+  if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (tag === 'INPUT') {
+    const inputType = (target as HTMLInputElement).type;
+    return inputType !== 'checkbox' && inputType !== 'radio' && inputType !== 'button';
+  }
+  return false;
 }
 
 interface CutoutRect {
@@ -189,6 +202,7 @@ export function GuidedTourOverlay({
   stepIndex,
   onStepIndexChange,
   onClose,
+  onQuickAction,
 }: GuidedTourOverlayProps) {
   const { t } = useI18n();
   const maskId = useId();
@@ -308,7 +322,14 @@ export function GuidedTourOverlay({
         event.preventDefault();
         event.stopPropagation();
         onClose();
-      } else if (event.key === 'ArrowRight') {
+        return;
+      }
+
+      if (isEditableTarget(event.target)) {
+        return;
+      }
+
+      if (event.key === 'ArrowRight') {
         event.preventDefault();
         event.stopPropagation();
         if (safeIndex < steps.length - 1) {
@@ -349,17 +370,12 @@ export function GuidedTourOverlay({
       aria-modal="true"
       aria-label={t.tour.dialogAriaLabel}
       data-tour-step={activeStep.id}
-      onClick={onClose}
     >
       <svg
         className="gb-tour-backdrop"
         width="100%"
         height="100%"
         aria-hidden="true"
-        onClick={(e) => {
-          e.stopPropagation();
-          onClose();
-        }}
       >
         <defs>
           <mask id={maskId}>
@@ -388,6 +404,57 @@ export function GuidedTourOverlay({
       </svg>
 
       {cutout ? (
+        <>
+          <div
+            className="gb-tour-shield"
+            data-tour-shield="top"
+            aria-hidden="true"
+            style={{ left: 0, top: 0, right: 0, height: `${cutout.top}px` }}
+            onClick={onClose}
+          />
+          <div
+            className="gb-tour-shield"
+            data-tour-shield="bottom"
+            aria-hidden="true"
+            style={{ left: 0, top: `${cutout.bottom}px`, right: 0, bottom: 0 }}
+            onClick={onClose}
+          />
+          <div
+            className="gb-tour-shield"
+            data-tour-shield="left"
+            aria-hidden="true"
+            style={{
+              left: 0,
+              top: `${cutout.top}px`,
+              width: `${cutout.left}px`,
+              height: `${cutout.height}px`,
+            }}
+            onClick={onClose}
+          />
+          <div
+            className="gb-tour-shield"
+            data-tour-shield="right"
+            aria-hidden="true"
+            style={{
+              left: `${cutout.right}px`,
+              top: `${cutout.top}px`,
+              right: 0,
+              height: `${cutout.height}px`,
+            }}
+            onClick={onClose}
+          />
+        </>
+      ) : (
+        <div
+          className="gb-tour-shield"
+          data-tour-shield="full"
+          aria-hidden="true"
+          style={{ inset: 0 }}
+          onClick={onClose}
+        />
+      )}
+
+      {cutout ? (
         <div
           className="gb-tour-cutout-frame"
           aria-hidden="true"
@@ -412,8 +479,13 @@ export function GuidedTourOverlay({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="gb-tour-popover-header">
-          <span className="gb-tour-kicker">
-            {t.tour.stepKicker(safeIndex + 1, steps.length)}
+          <span className="gb-tour-kicker-group">
+            <span className="gb-tour-kicker">
+              {t.tour.stepKicker(safeIndex + 1, steps.length)}
+            </span>
+            {activeStep.interactive ? (
+              <span className="gb-tour-try-badge">{t.tour.tryItBadge}</span>
+            ) : null}
           </span>
           <button
             type="button"
@@ -428,6 +500,18 @@ export function GuidedTourOverlay({
 
         <h3 className="gb-tour-title">{activeStep.title}</h3>
         <p className="gb-tour-body">{activeStep.description}</p>
+
+        {activeStep.quickActionMessage && onQuickAction ? (
+          <div className="gb-tour-quick-action">
+            <button
+              type="button"
+              className="gb-btn gb-btn--sm gb-tour-quick-action-btn"
+              onClick={() => onQuickAction(activeStep.quickActionMessage!)}
+            >
+              {t.tour.quickActionTestInvalidPromo}
+            </button>
+          </div>
+        ) : null}
 
         <div className="gb-tour-footer">
           <div className="gb-tour-dots" role="tablist" aria-label={t.tour.stepsTablistAriaLabel}>

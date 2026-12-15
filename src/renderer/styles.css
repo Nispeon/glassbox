@@ -1722,7 +1722,7 @@ textarea {
   position: fixed;
   inset: 0;
   z-index: 1200;
-  pointer-events: auto;
+  pointer-events: none;
 }
 
 .gb-tour-backdrop {
@@ -1731,6 +1731,14 @@ textarea {
   width: 100vw;
   height: 100vh;
   display: block;
+  pointer-events: none;
+}
+
+.gb-tour-shield {
+  position: fixed;
+  z-index: 1200;
+  pointer-events: auto;
+  background: transparent;
   cursor: pointer;
 }
 
@@ -1752,6 +1760,7 @@ textarea {
 .gb-tour-popover {
   position: fixed;
   z-index: 1201;
+  pointer-events: auto;
   max-width: calc(100vw - 24px);
   padding: 14px 16px;
   border-radius: 12px;
@@ -1775,12 +1784,33 @@ textarea {
   gap: 10px;
 }
 
+.gb-tour-kicker-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
 .gb-tour-kicker {
   font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--accent-bright);
+}
+
+.gb-tour-try-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(14, 165, 233, 0.22);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  color: #bae6fd;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
 }
 
 .gb-tour-close {
@@ -1820,6 +1850,23 @@ textarea {
   font-size: 12.5px;
   line-height: 1.5;
   color: var(--text-secondary);
+}
+
+.gb-tour-quick-action {
+  display: flex;
+  align-items: center;
+  margin-top: 2px;
+}
+
+.gb-tour-quick-action-btn {
+  border-color: rgba(56, 189, 248, 0.5);
+  background: rgba(14, 165, 233, 0.16);
+  color: #bae6fd;
+}
+
+.gb-tour-quick-action-btn:hover:not(:disabled) {
+  background: rgba(14, 165, 233, 0.28);
+  border-color: var(--accent-bright);
 }
 
 .gb-tour-footer {

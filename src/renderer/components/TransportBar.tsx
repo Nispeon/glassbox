@@ -95,6 +95,7 @@ export function TransportBar({
         <button
           type="button"
           className="gb-btn gb-btn--sm gb-btn--primary"
+          data-tour="run-next-step"
           disabled={!canRunNext}
           onClick={onRunNextStep}
         >

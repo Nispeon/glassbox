@@ -198,46 +198,38 @@ export const es: TranslationCatalog = {
     backButton: 'Anterior',
     finishButton: 'Finalizar',
     nextButton: 'Siguiente',
+    tryItBadge: 'Pruébalo',
+    quickActionTestInvalidPromo: 'Probar: "test invalid promo"',
     steps: {
-      'live-viewport': {
-        title: 'Navegador integrado y focos en vivo',
+      'run-next-step': {
+        title: 'Ejecuta un paso en vivo',
         description:
-          'Glassbox ejecuta tu app local dentro del recorrido y dibuja focos azul océano pulsantes (con insignias numeradas) sobre los elementos de UI cambiados en la PR.',
-      },
-      'transport-bar': {
-        title: 'Control de pasos y capturas congeladas',
-        description:
-          'Pulsa Siguiente paso para avanzar por el plan del agente, Repetir desde el paso 1 para reiniciar, o haz clic en cualquier paso completado para ver su captura sin perder el vivo.',
+          'Haz clic en Siguiente paso para ejecutar la acción y ver animarse el foco y el flujo.',
       },
       'flow-diagram': {
-        title: 'Diagrama de flujo animado de 5 capas',
+        title: 'Explora el flujo backend animado',
         description:
-          'Observa la ruta del backend animarse de Browser → API → Service → DB → External en cada paso. Haz clic en nodos para ver archivos y notas, haz zoom o amplía a pantalla completa.',
+          'Haz clic en cualquier nodo iluminado del diagrama para ver su archivo y notas.',
       },
       'network-drawer': {
-        title: 'Backend, red y punteros de código',
+        title: 'Inspecciona HTTP y WebSockets',
         description:
-          'Captura automáticamente peticiones y respuestas HTTP reales, payloads JSON, tramas WebSocket, registros de consola y punteros directos al código en cada paso.',
+          'Haz clic en cualquier petición para ver su JSON, tramas WS y punteros de código.',
       },
       'agent-chat': {
-        title: 'Chat interactivo en vivo con el agente',
+        title: 'Chatea en vivo con el agente',
         description:
-          'Haz preguntas sobre cualquier paso, lanza pruebas fuera de guion (prueba «test invalid promo» o «test express») o pide al agente que ajuste el plan en vivo.',
+          'Haz una pregunta aquí o lanza una prueba fuera de guion en el navegador con un clic.',
       },
-      'view-switcher': {
-        title: 'Selector Recorrido en vivo ↔ Revisión de código',
+      'code-tab': {
+        title: 'Cambia a Revisión de código',
         description:
-          'Alterna sin fricciones entre el recorrido en el navegador en vivo y una revisión de código narrativa a ventana completa del diff de la PR.',
-      },
-      'code-stops-rail': {
-        title: 'Paradas narrativas y cobertura del diff',
-        description:
-          'Revisa los cambios en orden lógico entre múltiples archivos, con etiquetas de Cambio clave / Contexto, progreso revisado, cobertura del diff y sección para cambios mecánicos.',
+          'Haz clic en Revisión de código para revisar el diff del PR en orden narrativo.',
       },
       'code-diff-stage': {
-        title: 'Diff lado a lado y selección de líneas estilo GitHub',
+        title: 'Selecciona líneas como en GitHub',
         description:
-          'Compara cambios lado a lado o unificados. Haz clic, Mayús+clic o arrastra números de línea para preguntar al agente sobre esas líneas exactas, o exporta a Markdown/HTML.',
+          'Haz clic o Shift+clic en los números de línea para preguntar al agente sobre esas líneas.',
       },
     },
   },

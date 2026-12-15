@@ -7,62 +7,62 @@ export interface GuidedTourStep {
   description: string;
   targetSelector: string;
   mode: 'live' | 'code';
+  interactive?: boolean;
   openNetworkDrawer?: boolean;
   requiresCodeWalkthrough?: boolean;
+  quickActionMessage?: string;
 }
 
 interface GuidedTourStepDefinition {
   id: GuidedTourStepId;
   targetSelector: string;
   mode: 'live' | 'code';
+  interactive?: boolean;
   openNetworkDrawer?: boolean;
   requiresCodeWalkthrough?: boolean;
+  quickActionMessage?: string;
 }
 
 const TOUR_STEP_DEFINITIONS: readonly GuidedTourStepDefinition[] = [
   {
-    id: 'live-viewport',
-    targetSelector: '[data-tour="live-viewport"]',
+    id: 'run-next-step',
+    targetSelector: '[data-tour="run-next-step"]',
     mode: 'live',
-  },
-  {
-    id: 'transport-bar',
-    targetSelector: '[data-tour="transport-bar"]',
-    mode: 'live',
+    interactive: true,
   },
   {
     id: 'flow-diagram',
     targetSelector: '[data-tour="flow-diagram"]',
     mode: 'live',
+    interactive: true,
   },
   {
     id: 'network-drawer',
     targetSelector: '[data-tour="network-drawer"]',
     mode: 'live',
     openNetworkDrawer: true,
+    interactive: true,
   },
   {
     id: 'agent-chat',
     targetSelector: '[data-tour="agent-chat"]',
     mode: 'live',
+    interactive: true,
+    quickActionMessage: 'test invalid promo',
   },
   {
-    id: 'view-switcher',
-    targetSelector: '[data-tour="view-switcher"]',
-    mode: 'code',
+    id: 'code-tab',
+    targetSelector: '[data-tour="code-tab"]',
+    mode: 'live',
     requiresCodeWalkthrough: true,
-  },
-  {
-    id: 'code-stops-rail',
-    targetSelector: '[data-tour="code-stops-rail"]',
-    mode: 'code',
-    requiresCodeWalkthrough: true,
+    interactive: true,
   },
   {
     id: 'code-diff-stage',
     targetSelector: '[data-tour="code-diff-stage"]',
     mode: 'code',
     requiresCodeWalkthrough: true,
+    interactive: true,
   },
 ];
 

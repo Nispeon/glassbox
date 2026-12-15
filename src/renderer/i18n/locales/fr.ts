@@ -198,46 +198,38 @@ export const fr: TranslationCatalog = {
     backButton: 'Précédent',
     finishButton: 'Terminer',
     nextButton: 'Suivant',
+    tryItBadge: 'À vous',
+    quickActionTestInvalidPromo: 'Essayer : « test invalid promo »',
     steps: {
-      'live-viewport': {
-        title: 'Navigateur intégré et projecteurs en direct',
+      'run-next-step': {
+        title: 'Lancez une étape en direct',
         description:
-          'Glassbox exécute votre application locale directement dans le parcours et affiche des projecteurs bleu océan pulsants (avec badges numérotés) sur les éléments modifiés par la PR.',
-      },
-      'transport-bar': {
-        title: 'Contrôle des étapes et captures figées',
-        description:
-          'Cliquez sur Étape suivante pour dérouler le plan de l’agent, sur Rejouer depuis l’étape 1 pour recommencer, ou sur une étape passée pour revoir sa capture figée sans perdre le direct.',
+          "Cliquez sur Étape suivante pour exécuter l'action et voir le spotlight et le flux s'animer.",
       },
       'flow-diagram': {
-        title: 'Diagramme de flux animé en 5 couches',
+        title: 'Explorez le flux backend animé',
         description:
-          'Suivez le chemin backend animé de Browser → API → Service → DB → External à chaque étape. Cliquez sur les nœuds pour voir les fichiers, zoomez/déplacez ou agrandissez en plein écran.',
+          'Cliquez sur un nœud illuminé du diagramme pour voir son fichier et ses notes.',
       },
       'network-drawer': {
-        title: 'Backend, réseau et pointeurs de code',
+        title: 'Inspectez HTTP & WebSockets',
         description:
-          'Capture automatiquement les requêtes/réponses HTTP réelles, charges JSON, trames WebSocket, journaux console et liens directs vers le code pour chaque étape.',
+          'Cliquez sur une requête pour déplier son payload JSON, les frames WS et le code lié.',
       },
       'agent-chat': {
-        title: 'Chat interactif en direct avec l’agent',
+        title: "Discutez en direct avec l'agent",
         description:
-          'Posez des questions sur n’importe quelle étape, lancez des tests hors scénario (essayez « test invalid promo » ou « test express ») ou demandez à l’agent de modifier le plan en direct.',
+          'Posez une question ici ou lancez un test hors-script dans le navigateur en un clic.',
       },
-      'view-switcher': {
-        title: 'Bascule Parcours en direct ↔ Revue de code',
+      'code-tab': {
+        title: 'Passez à la revue de code',
         description:
-          'Passez instantanément du parcours navigateur en direct à une revue de code narrative plein écran du diff de la PR.',
-      },
-      'code-stops-rail': {
-        title: 'Étapes narratives et couverture du diff',
-        description:
-          'Relisez les changements dans un ordre logique sur plusieurs fichiers, avec tags Changement clé / Contexte, suivi de relecture, couverture du diff et section pour les éditions mécaniques.',
+          "Cliquez sur Revue de code pour parcourir le diff de la PR dans l'ordre logique.",
       },
       'code-diff-stage': {
-        title: 'Diff côte à côte et sélection de lignes façon GitHub',
+        title: 'Sélectionnez des lignes façon GitHub',
         description:
-          'Comparez en mode côte à côte ou unifié. Cliquez, Maj+cliquez ou glissez sur les numéros de ligne pour interroger l’agent précisément sur ces lignes, ou exportez en Markdown/HTML.',
+          "Cliquez ou Shift+cliquez sur des numéros de ligne pour interroger l'agent sur ces lignes.",
       },
     },
   },

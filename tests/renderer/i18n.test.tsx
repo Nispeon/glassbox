@@ -17,13 +17,11 @@ import type { GlassboxApi } from '../../src/renderer/ipc-types.js';
 import { WebDemoApp } from '../../src/web-demo/WebDemoApp.js';
 
 const TOUR_STEP_ORDER: readonly GuidedTourStepId[] = [
-  'live-viewport',
-  'transport-bar',
+  'run-next-step',
   'flow-diagram',
   'network-drawer',
   'agent-chat',
-  'view-switcher',
-  'code-stops-rail',
+  'code-tab',
   'code-diff-stage',
 ];
 
@@ -369,9 +367,15 @@ describe('Glassbox i18n language switcher (EN / FR / ES)', () => {
 
     for (let i = 0; i < TOUR_STEP_ORDER.length; i += 1) {
       const stepId = TOUR_STEP_ORDER[i]!;
-      expect(within(dialog).getByText(fr.tour.stepKicker(i + 1, 8))).toBeInTheDocument();
+      expect(within(dialog).getByText(fr.tour.stepKicker(i + 1, 6))).toBeInTheDocument();
+      expect(within(dialog).getByText(fr.tour.tryItBadge)).toBeInTheDocument();
       expect(within(dialog).getByText(fr.tour.steps[stepId].title)).toBeInTheDocument();
       expect(within(dialog).getByText(fr.tour.steps[stepId].description)).toBeInTheDocument();
+      if (stepId === 'agent-chat') {
+        expect(
+          within(dialog).getByRole('button', { name: fr.tour.quickActionTestInvalidPromo }),
+        ).toBeInTheDocument();
+      }
 
       if (i < TOUR_STEP_ORDER.length - 1) {
         await user.click(within(dialog).getByRole('button', { name: fr.tour.nextButton }));
@@ -384,16 +388,22 @@ describe('Glassbox i18n language switcher (EN / FR / ES)', () => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
 
-    // Re-open tour in Spanish and walk all 8 steps
+    // Re-open tour in Spanish and walk all 6 steps
     await user.selectOptions(langSelect, 'es');
     await user.click(screen.getByRole('button', { name: es.topBar.guidedTourButton }));
     dialog = await screen.findByRole('dialog', { name: es.tour.dialogAriaLabel });
 
     for (let i = 0; i < TOUR_STEP_ORDER.length; i += 1) {
       const stepId = TOUR_STEP_ORDER[i]!;
-      expect(within(dialog).getByText(es.tour.stepKicker(i + 1, 8))).toBeInTheDocument();
+      expect(within(dialog).getByText(es.tour.stepKicker(i + 1, 6))).toBeInTheDocument();
+      expect(within(dialog).getByText(es.tour.tryItBadge)).toBeInTheDocument();
       expect(within(dialog).getByText(es.tour.steps[stepId].title)).toBeInTheDocument();
       expect(within(dialog).getByText(es.tour.steps[stepId].description)).toBeInTheDocument();
+      if (stepId === 'agent-chat') {
+        expect(
+          within(dialog).getByRole('button', { name: es.tour.quickActionTestInvalidPromo }),
+        ).toBeInTheDocument();
+      }
 
       if (i < TOUR_STEP_ORDER.length - 1) {
         await user.click(within(dialog).getByRole('button', { name: es.tour.nextButton }));

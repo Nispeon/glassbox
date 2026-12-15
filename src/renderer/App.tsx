@@ -48,6 +48,7 @@ function AppInner({ api, liveViewport, tourOpen, onTourOpenChange }: AppProps) {
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const lastSessionIdRef = useRef<string | null>(null);
   const prevTourOpenRef = useRef(false);
+  const tourRunStepBaselineRef = useRef<number | null>(null);
 
   const isTourOpen = tourOpen ?? internalTourOpen;
   const setTourOpen = useCallback(
@@ -82,6 +83,37 @@ function AppInner({ api, liveViewport, tourOpen, onTourOpenChange }: AppProps) {
     if (!isTourOpen || !activeTourStep) return;
     setViewMode(activeTourStep.mode);
   }, [isTourOpen, activeTourStep]);
+
+  useEffect(() => {
+    if (isTourOpen && activeTourStep?.id === 'run-next-step') {
+      tourRunStepBaselineRef.current = session?.currentStepIndex ?? null;
+    } else {
+      tourRunStepBaselineRef.current = null;
+    }
+    // Reset baseline only when entering or leaving the 'run-next-step' tour step.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isTourOpen, activeTourStep?.id]);
+
+  useEffect(() => {
+    if (!isTourOpen || activeTourStep?.id !== 'run-next-step' || !session) return;
+    const baseline = tourRunStepBaselineRef.current;
+    if (baseline !== null && session.currentStepIndex !== baseline) {
+      const timer = setTimeout(() => {
+        setTourStepIndex((prev) =>
+          prev === activeTourStepIndex ? Math.min(prev + 1, tourSteps.length - 1) : prev,
+        );
+      }, 350);
+      return () => clearTimeout(timer);
+    }
+    return undefined;
+  }, [
+    isTourOpen,
+    activeTourStep?.id,
+    activeTourStepIndex,
+    tourSteps.length,
+    session?.currentStepIndex,
+    session,
+  ]);
 
   const applyIncomingSession = useCallback((nextState: WalkthroughSessionState | null) => {
     setSession(nextState);
@@ -222,8 +254,14 @@ function AppInner({ api, liveViewport, tourOpen, onTourOpenChange }: AppProps) {
               role="tab"
               aria-selected={viewMode === 'code'}
               className={`gb-seg-btn ${viewMode === 'code' ? 'gb-seg-btn--active' : ''}`}
+              data-tour="code-tab"
               disabled={!session.codeWalkthrough}
-              onClick={() => setViewMode('code')}
+              onClick={() => {
+                setViewMode('code');
+                if (isTourOpen && activeTourStep?.id === 'code-tab') {
+                  setTourStepIndex((prev) => Math.min(prev + 1, tourSteps.length - 1));
+                }
+              }}
             >
               {t.topBar.codeWalkthroughTab}
             </button>
@@ -595,6 +633,12 @@ function AppInner({ api, liveViewport, tourOpen, onTourOpenChange }: AppProps) {
         stepIndex={activeTourStepIndex}
         onStepIndexChange={setTourStepIndex}
         onClose={() => setTourOpen(false)}
+        onQuickAction={(message) => {
+          if (!resolvedApi || !session || session.agentState === 'ended') return;
+          void resolvedApi
+            .postUserMessage(session.sessionId, message)
+            .then((msg) => setSession((prev) => appendChatMessage(prev, msg)));
+        }}
       />
     </div>
   );

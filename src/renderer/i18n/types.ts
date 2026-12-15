@@ -10,13 +10,11 @@ export type Locale = 'en' | 'fr' | 'es';
 export const SUPPORTED_LOCALES: readonly Locale[] = ['en', 'fr', 'es'];
 
 export type GuidedTourStepId =
-  | 'live-viewport'
-  | 'transport-bar'
+  | 'run-next-step'
   | 'flow-diagram'
   | 'network-drawer'
   | 'agent-chat'
-  | 'view-switcher'
-  | 'code-stops-rail'
+  | 'code-tab'
   | 'code-diff-stage';
 
 export interface GuidedTourStepCopy {
@@ -187,6 +185,8 @@ export interface TranslationCatalog {
     backButton: string;
     finishButton: string;
     nextButton: string;
+    tryItBadge: string;
+    quickActionTestInvalidPromo: string;
     steps: Record<GuidedTourStepId, GuidedTourStepCopy>;
   };
   webDemo: {
