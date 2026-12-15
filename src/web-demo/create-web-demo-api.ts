@@ -320,5 +320,33 @@ export function createWebDemoApi(opts: WebDemoApiOptions): WebDemoApi {
     async setBrowserBounds(): Promise<void> {
       // No-op in web demo; the iframe lives inside the React viewport container.
     },
+
+    async listProjects() {
+      return [];
+    },
+
+    async upsertProject() {
+      return [];
+    },
+
+    async removeProject() {
+      return [];
+    },
+
+    async listPullRequests() {
+      return [];
+    },
+
+    async launchPullRequest() {
+      throw new Error('Remote PR Launcher is not available in the browser demo.');
+    },
+
+    async getActivePrLaunch() {
+      return null;
+    },
+
+    async cleanupPrWorktree() {
+      return null;
+    },
   };
 }

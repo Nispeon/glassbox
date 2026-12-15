@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { AgentConnectionState, ChatMessage, WalkthroughSessionState } from '../core/types.js';
+import type { LaunchedPrSession } from '../launcher/index.js';
 import { ChatPanel } from './components/ChatPanel.js';
 import { CodeWalkthroughView } from './components/CodeWalkthroughView.js';
 import { GlassboxLogo } from './components/GlassboxLogo.js';
+import { PrLauncherModal } from './components/PrLauncherModal.js';
 import { StepInspector } from './components/StepInspector.js';
 import { TransportBar } from './components/TransportBar.js';
 import type { GlassboxApi } from './ipc-types.js';
@@ -40,6 +42,9 @@ export function App({ api, liveViewport }: AppProps) {
   const [leftRatio, setLeftRatio] = useState(65);
   const [chatHeight, setChatHeight] = useState(250);
   const [diagramModalOpen, setDiagramModalOpen] = useState(false);
+  const [prLauncherOpen, setPrLauncherOpen] = useState(false);
+  const [activeLaunch, setActiveLaunch] = useState<LaunchedPrSession | null>(null);
+  const [cleaningWorktree, setCleaningWorktree] = useState(false);
   const [viewMode, setViewMode] = useState<'live' | 'code'>('live');
   const [codeDrawerOpen, setCodeDrawerOpen] = useState(false);
 
@@ -79,6 +84,11 @@ export function App({ api, liveViewport }: AppProps) {
       applyIncomingSession(initial);
     });
 
+    void resolvedApi.getActivePrLaunch().then((launch) => {
+      if (!mounted) return;
+      setActiveLaunch(launch);
+    });
+
     const unsubscribe = resolvedApi.onSessionUpdate((nextState) => {
       if (!mounted) return;
       applyIncomingSession(nextState);
@@ -94,7 +104,8 @@ export function App({ api, liveViewport }: AppProps) {
     session !== null &&
     viewMode === 'live' &&
     session.viewingSnapshotIndex === null &&
-    !diagramModalOpen;
+    !diagramModalOpen &&
+    !prLauncherOpen;
 
   const syncBrowserBounds = useCallback(() => {
     if (!resolvedApi) return;
@@ -221,6 +232,13 @@ export function App({ api, liveViewport }: AppProps) {
           >
             {agentBadgeLabel}
           </span>
+          <button
+            type="button"
+            className="gb-btn gb-btn--sm gb-btn--primary"
+            onClick={() => setPrLauncherOpen(true)}
+          >
+            Open PR
+          </button>
           {viewMode === 'live' ? (
             <button
               type="button"
@@ -238,13 +256,50 @@ export function App({ api, liveViewport }: AppProps) {
             disabled={!session || session.agentState === 'ended'}
             onClick={() => {
               if (!resolvedApi || !session) return;
-              void resolvedApi.endSession(session.sessionId).then((next) => setSession(next));
+              void resolvedApi.endSession(session.sessionId).then((next) => {
+                setSession(next);
+                void resolvedApi.getActivePrLaunch().then((launch) => setActiveLaunch(launch));
+              });
             }}
           >
             End walkthrough
           </button>
         </div>
       </header>
+
+      {activeLaunch && activeLaunch.status !== 'cleaned' ? (
+        <div className="gb-worktree-strip" data-testid="worktree-status-strip" role="status">
+          <div className="gb-worktree-strip-info">
+            <span className="gb-pr-number">PR #{activeLaunch.pr.number}</span>
+            <span className="gb-worktree-repo">{activeLaunch.repo}</span>
+            <code className="gb-worktree-path" title={activeLaunch.worktreePath}>
+              {activeLaunch.worktreePath}
+            </code>
+            <span
+              className={`gb-pr-badge ${
+                activeLaunch.devServerRunning ? 'gb-pr-badge--running' : ''
+              }`}
+            >
+              {activeLaunch.devServerRunning ? 'Dev server running' : 'Dev server stopped'}
+            </span>
+          </div>
+          <button
+            type="button"
+            className="gb-btn gb-btn--sm gb-btn--danger"
+            disabled={cleaningWorktree}
+            onClick={() => {
+              if (!resolvedApi) return;
+              setCleaningWorktree(true);
+              void resolvedApi
+                .cleanupPrWorktree(activeLaunch.launchId)
+                .then(() => setActiveLaunch(null))
+                .finally(() => setCleaningWorktree(false));
+            }}
+          >
+            {cleaningWorktree ? 'Cleaning…' : 'Clean up worktree'}
+          </button>
+        </div>
+      ) : null}
 
       {viewMode === 'code' && session ? (
         <CodeWalkthroughView
@@ -334,7 +389,13 @@ export function App({ api, liveViewport }: AppProps) {
               <div
                 className="gb-live-viewport-host"
                 style={{
-                  display: session !== null && session.viewingSnapshotIndex === null ? 'flex' : 'none',
+                  display:
+                    session !== null &&
+                    viewMode === 'live' &&
+                    session.viewingSnapshotIndex === null &&
+                    !prLauncherOpen
+                      ? 'flex'
+                      : 'none',
                 }}
               >
                 {liveViewport}
@@ -353,6 +414,15 @@ export function App({ api, liveViewport }: AppProps) {
                   Connect your coding agent via MCP so it can start an interactive Glassbox
                   walkthrough of your branch or pull request.
                 </p>
+                <div className="gb-empty-actions">
+                  <button
+                    type="button"
+                    className="gb-btn gb-btn--primary"
+                    onClick={() => setPrLauncherOpen(true)}
+                  >
+                    Open PR
+                  </button>
+                </div>
                 <code className="gb-empty-code">
                   glassbox-mcp → walkthrough_create(title, baseUrl, steps, diagram)
                 </code>
@@ -479,6 +549,18 @@ export function App({ api, liveViewport }: AppProps) {
         </aside>
       </div>
       ) : null}
+
+      <PrLauncherModal
+        open={prLauncherOpen}
+        api={resolvedApi}
+        onClose={() => setPrLauncherOpen(false)}
+        onLaunched={(launched) => {
+          setActiveLaunch(launched);
+          if (launched.appUrl) {
+            setUrlInput(launched.appUrl);
+          }
+        }}
+      />
     </div>
   );
 }
