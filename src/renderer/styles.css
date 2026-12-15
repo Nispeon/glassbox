@@ -464,6 +464,14 @@ textarea {
   font-size: 12px;
 }
 
+.gb-live-viewport-host {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  display: flex;
+}
+
 /* Right pane: StepInspector & ChatPanel */
 .gb-inspector {
   flex: 1;
