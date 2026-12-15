@@ -27,9 +27,22 @@ Instead of reading a 400-line markdown walkthrough or manually clicking through 
 
 ## Screenshots
 
-| Live Walkthrough + Animated Flow Diagram + Chat | Backend & Network CDP Capture |
+| Live Walkthrough + Animated Flow Diagram + Chat | Code Walkthrough (Full-Window Side-by-Side) |
 | --- | --- |
-| ![Live walkthrough with animated flow diagram and chat](./docs/assets/screenshot-walkthrough.png) | ![Backend and network drawer capturing POST 201 JSON payload](./docs/assets/screenshot-backend-network.png) |
+| ![Live walkthrough with animated flow diagram and chat](./docs/assets/screenshot-walkthrough.png) | ![Full-window side-by-side Code Walkthrough](./docs/assets/screenshot-code-walkthrough.png) |
+
+| Backend & Network CDP Capture | Expanded Animated Flow Diagram |
+| --- | --- |
+| ![Backend and network drawer capturing POST 201 JSON payload](./docs/assets/screenshot-backend-network.png) | ![Expanded 5-layer animated flow diagram modal](./docs/assets/screenshot-diagram-modal.png) |
+
+## Documentation
+
+Explore detailed, screenshot-backed feature guides in [`docs/`](./docs/README.md):
+
+- [Live Browser Walkthrough](./docs/live-walkthrough.md) — embedded Chromium playback, spotlights, Snapshot Review, and custom local hosts
+- [Code Walkthrough (Side-by-Side PR Review)](./docs/code-walkthrough.md) — full-window narrative multi-file diffs, tags, Observations, diff coverage, and Markdown/HTML export
+- [Animated Flow Diagrams & Backend CDP Inspection](./docs/diagrams-and-backend.md) — 5-layer animated flow graphs and zero-setup HTTP/WS capture
+- [Harness-Agnostic MCP & Live Agent Chat](./docs/mcp-and-chat.md) — connecting Claude Code, OpenCode, Antigravity, Codex, and live off-script control
 
 ---
 
@@ -136,8 +149,10 @@ Then just ask your agent: *"Walk me through this PR in Glassbox against http://l
 | Name | Type | Purpose |
 | --- | --- | --- |
 | `pr-walkthrough` | Prompt | Guided prompt to turn the current branch diff into a Glassbox walkthrough |
-| `walkthrough_create` | Tool | Create and open a structured walkthrough plan + animated diagram |
-| `walkthrough_edit_plan` | Tool | Add, update, reorder, or remove steps, explanations, or diagrams mid-session |
+| `walkthrough_create` | Tool | Create and open a structured live browser walkthrough plan + animated diagram |
+| `walkthrough_edit_plan` | Tool | Add, update, reorder, or remove live steps, explanations, or diagrams mid-session |
+| `code_walkthrough_create` | Tool | Create or attach a narrative multi-file side-by-side Code Walkthrough from `git diff` |
+| `code_walkthrough_edit` | Tool | Add, update, reorder, or remove Code Walkthrough stops mid-session |
 | `walkthrough_run_next_step` | Tool | Advance to the next step programmatically |
 | `walkthrough_reply` | Tool | Send a text message into the Glassbox chat panel |
 | `walkthrough_await_user` | Tool | Listen for user chat messages (with MCP progress heartbeats & safe timeout) |
