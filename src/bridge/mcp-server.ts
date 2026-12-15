@@ -1,6 +1,8 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import {
+  CodeWalkthroughEditOpSchema,
+  CodeWalkthroughPlanSchema,
   DiagramSpecSchema,
   ElementLocatorSchema,
   PlanEditOpSchema,
@@ -40,6 +42,19 @@ interface StateSummary {
     error?: string;
     snapshotUrl?: string;
   }>;
+  codeWalkthrough?: {
+    title: string;
+    stopCount: number;
+    selectedStopIndex: number;
+    coverage: { coveredFiles: number; totalFiles: number };
+    uncoveredFileCount: number;
+    stops: Array<{
+      id: string;
+      title: string;
+      tag: string;
+      reviewed: boolean;
+    }>;
+  };
 }
 
 const DEFAULT_AWAIT_TIMEOUT_MS = 45_000;
@@ -47,6 +62,9 @@ const DEFAULT_HEARTBEAT_MS = 5_000;
 const HEALTH_CHECK_TIMEOUT_MS = 2_000;
 
 function summarizeState(state: WalkthroughSessionState): StateSummary {
+  const cw = state.codeWalkthrough;
+  const reviewedSet = new Set(cw?.reviewedStopIds ?? []);
+
   return {
     sessionId: state.sessionId,
     title: state.plan.title,
@@ -62,6 +80,23 @@ function summarizeState(state: WalkthroughSessionState): StateSummary {
       ...(step.error !== undefined ? { error: step.error } : {}),
       ...(step.snapshot?.url !== undefined ? { snapshotUrl: step.snapshot.url } : {}),
     })),
+    ...(cw
+      ? {
+          codeWalkthrough: {
+            title: cw.plan.title,
+            stopCount: cw.stops.length,
+            selectedStopIndex: cw.selectedStopIndex,
+            coverage: cw.coverage,
+            uncoveredFileCount: cw.uncoveredFiles.length,
+            stops: cw.stops.map((stop) => ({
+              id: stop.id,
+              title: stop.title,
+              tag: stop.tag,
+              reviewed: reviewedSet.has(stop.id),
+            })),
+          },
+        }
+      : {}),
   };
 }
 
@@ -91,14 +126,18 @@ async function isBridgeHealthy(conn: BridgeConnection): Promise<boolean> {
 }
 
 const GLASSBOX_MCP_INSTRUCTIONS = [
-  'Glassbox is an interactive visual PR walkthrough player with an embedded Chromium browser, step-synced animated flow diagrams, CDP backend network capture, and live chat.',
+  'Glassbox is an interactive visual PR walkthrough player with an embedded Chromium browser, step-synced animated flow diagrams, CDP backend network capture, full-window side-by-side Code Walkthroughs, and live chat.',
   '',
-  'Standard walkthrough workflow:',
+  'Standard live walkthrough workflow:',
   '1. Inspect the branch diff and identify the local app URL (baseUrl) plus 3-8 meaningful user-facing steps.',
   '2. Call `walkthrough_create` with concise steps (1-2 sentence `headline` shown by default; deeper `explanation` collapsed until unfurled), resilient semantic locators (`role`, `label`, `placeholder`, `testId`, `text`), real `codePointers`, and an animated flow `diagram` across `browser|api|service|db|external` layers with per-step `activePath`.',
-  '3. Immediately enter the interactive chat loop: call `walkthrough_await_user` to listen for user questions, off-script tests, or step-failure reports.',
-  '4. When `status` is `"message"`: answer concisely via `walkthrough_reply` (using `browser_*` tools for off-script checks, `walkthrough_edit_plan` to patch/add/reorder steps, or `diagram_update` to revise diagrams), then call `walkthrough_await_user` again.',
-  '5. When `status` is `"still_waiting"`, call `walkthrough_await_user` again quietly. Exit the loop when `status` is `"idle_paused"` or `"ended"`.',
+  '3. Optionally call `code_walkthrough_create` (with `sessionId` or standalone when no live app is running) to present a narrative side-by-side code diff tour:',
+  '   - Order stops in logical narrative order (not alphabetical file dumps).',
+  '   - Tag important stops with `key-change` or `context` (default `normal`) and put subtle invariants or edge-case notes in `observations`.',
+  '   - Pass `repoPath` plus `baseRef`/`headRef` so Glassbox reads the truthful local `git diff` automatically (and computes diff coverage / uncovered files).',
+  '4. Immediately enter the interactive chat loop: call `walkthrough_await_user` to listen for user questions, off-script tests, or step-failure reports.',
+  '5. When `status` is `"message"`: answer concisely via `walkthrough_reply` (using `browser_*` tools for off-script checks, `walkthrough_edit_plan` / `code_walkthrough_edit` to revise stops, or `diagram_update` to revise diagrams), then call `walkthrough_await_user` again.',
+  '6. When `status` is `"still_waiting"`, call `walkthrough_await_user` again quietly. Exit the loop when `status` is `"idle_paused"` or `"ended"`.',
 ].join('\n');
 
 /**
@@ -148,9 +187,9 @@ export function createGlassboxMcpServer(deps: GlassboxMcpServerDeps): McpServer 
                 focusLine,
                 '',
                 '1. Inspect the git diff to map out the user-facing UI flow and backend endpoints/services/DB changes.',
-                '2. Build 3-8 crisp steps with 1-2 sentence headlines, collapsed deeper explanations, semantic locators, real codePointers, and a step-synced animated flow diagram.',
-                '3. Call `walkthrough_create` to launch the walkthrough in Glassbox.',
-                '4. Stay connected via `walkthrough_await_user` and `walkthrough_reply` (using `walkthrough_edit_plan`, `diagram_update`, and `browser_*` tools when asked) until the walkthrough ends or pauses.',
+                '2. If a local app is running, build 3-8 crisp steps with 1-2 sentence headlines, collapsed deeper explanations, semantic locators, real codePointers, and a step-synced animated flow diagram, then call `walkthrough_create`.',
+                '3. Call `code_walkthrough_create` (paired with the live session or standalone for backend/library PRs) with logical narrative stops, `key-change`/`context` tags, `observations`, and `repoPath` + `baseRef`/`headRef` so Glassbox renders the truthful local side-by-side git diff.',
+                '4. Stay connected via `walkthrough_await_user` and `walkthrough_reply` (using `walkthrough_edit_plan`, `code_walkthrough_edit`, `diagram_update`, and `browser_*` tools when asked) until the walkthrough ends or pauses.',
               ]
                 .filter((line) => line !== undefined)
                 .join('\n'),
@@ -252,6 +291,52 @@ export function createGlassboxMcpServer(deps: GlassboxMcpServerDeps): McpServer 
       const targetId = await resolveSessionId(sessionId);
       const session = await bridgeJson<WalkthroughSessionState>(
         `/sessions/${encodeURIComponent(targetId)}/edit`,
+        { method: 'POST', body: { ops } },
+      );
+      return jsonToolResult({ stateSummary: summarizeState(session) });
+    },
+  );
+
+  server.registerTool(
+    'code_walkthrough_create',
+    {
+      description:
+        'Create a full-window side-by-side Code Walkthrough (attached to an existing walkthrough session or standalone) resolved from local git diff or inlineDiff fallbacks.',
+      inputSchema: {
+        ...CodeWalkthroughPlanSchema.shape,
+        sessionId: z.string().min(1).optional(),
+      },
+    },
+    async (args) => {
+      const { sessionId, ...plan } = args;
+      const session = await bridgeJson<WalkthroughSessionState>('/code-walkthrough', {
+        method: 'POST',
+        body: {
+          ...plan,
+          ...(sessionId !== undefined ? { sessionId } : {}),
+        },
+      });
+      return jsonToolResult({
+        sessionId: session.sessionId,
+        stateSummary: summarizeState(session),
+      });
+    },
+  );
+
+  server.registerTool(
+    'code_walkthrough_edit',
+    {
+      description:
+        'Add, update, remove, or reorder Code Walkthrough stops, or update metadata/refs/diagram.',
+      inputSchema: {
+        sessionId: z.string().min(1).optional(),
+        ops: z.array(CodeWalkthroughEditOpSchema).min(1),
+      },
+    },
+    async ({ sessionId, ops }) => {
+      const targetId = await resolveSessionId(sessionId);
+      const session = await bridgeJson<WalkthroughSessionState>(
+        `/sessions/${encodeURIComponent(targetId)}/code-walkthrough/edit`,
         { method: 'POST', body: { ops } },
       );
       return jsonToolResult({ stateSummary: summarizeState(session) });

@@ -143,3 +143,64 @@ export const PlanEditOpSchema = z.discriminatedUnion('op', [
     baseUrl: z.string().min(1).optional(),
   }),
 ]);
+
+export const CodeWalkthroughTagSchema = z.enum(['key-change', 'context', 'normal']);
+
+export const CodeWalkthroughHunkRefSchema = z.object({
+  file: z.string().min(1),
+  startLine: z.number().int().positive().optional(),
+  endLine: z.number().int().positive().optional(),
+  note: z.string().optional(),
+  inlineDiff: z.string().optional(),
+});
+
+export const CodeWalkthroughStopSpecSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  tag: CodeWalkthroughTagSchema.optional(),
+  summary: z.string().min(1),
+  observations: z.string().optional(),
+  linkedStepId: z.string().min(1).optional(),
+  activePath: DiagramActivePathSchema.optional(),
+  hunks: z.array(CodeWalkthroughHunkRefSchema),
+});
+
+export const CodeWalkthroughPlanSchema = z.object({
+  title: z.string().min(1),
+  summary: z.string().optional(),
+  repoPath: z.string().optional(),
+  baseRef: z.string().optional(),
+  headRef: z.string().optional(),
+  diagram: DiagramSpecSchema.optional(),
+  stops: z.array(CodeWalkthroughStopSpecSchema).min(1),
+});
+
+export const CodeWalkthroughEditOpSchema = z.discriminatedUnion('op', [
+  z.object({
+    op: z.literal('add_stop'),
+    stop: CodeWalkthroughStopSpecSchema,
+    atIndex: z.number().int().min(0).optional(),
+  }),
+  z.object({
+    op: z.literal('update_stop'),
+    stopId: z.string().min(1),
+    patch: CodeWalkthroughStopSpecSchema.omit({ id: true }).partial(),
+  }),
+  z.object({
+    op: z.literal('remove_stop'),
+    stopId: z.string().min(1),
+  }),
+  z.object({
+    op: z.literal('reorder_stops'),
+    stopIds: z.array(z.string().min(1)).min(1),
+  }),
+  z.object({
+    op: z.literal('update_meta'),
+    title: z.string().min(1).optional(),
+    summary: z.string().optional(),
+    repoPath: z.string().optional(),
+    baseRef: z.string().optional(),
+    headRef: z.string().optional(),
+    diagram: DiagramSpecSchema.optional(),
+  }),
+]);

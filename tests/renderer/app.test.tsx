@@ -138,6 +138,15 @@ function createFakeApi(initialSession: WalkthroughSessionState | null = null) {
     returnToLive: vi.fn(async () => {
       throw new Error('returnToLive not stubbed');
     }),
+    selectCodeStop: vi.fn(async () => {
+      throw new Error('selectCodeStop not stubbed');
+    }),
+    toggleCodeStopReviewed: vi.fn(async () => {
+      throw new Error('toggleCodeStopReviewed not stubbed');
+    }),
+    exportCodeWalkthrough: vi.fn(async () => {
+      throw new Error('exportCodeWalkthrough not stubbed');
+    }),
     postUserMessage: vi.fn(async () => {
       throw new Error('postUserMessage not stubbed');
     }),

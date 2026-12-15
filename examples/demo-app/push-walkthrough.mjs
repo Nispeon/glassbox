@@ -297,6 +297,215 @@ export function buildDemoWalkthroughPlan(baseUrl = DEFAULT_BASE_URL) {
   };
 }
 
+export function buildDemoCodeWalkthroughPlan() {
+  const { diagram } = buildDemoWalkthroughPlan();
+
+  return {
+    title: 'Acme Cloud Express Checkout — Code Walkthrough',
+    summary:
+      'Narrative side-by-side code review covering session cookie auth, SAVE20 promo validation, server-side cents pricing, and WebSocket fulfillment.',
+    diagram,
+    stops: [
+      {
+        id: 'cw-auth-session',
+        title: 'Mint HttpOnly session cookie on sign-in',
+        tag: 'context',
+        summary:
+          'Validates the work email, creates an in-memory session record, and issues a SameSite=Lax HttpOnly cookie.',
+        observations:
+          'In production, replace the in-memory sessions Map with a persistent store and include the Secure cookie attribute over HTTPS.',
+        linkedStepId: 'sign-in-account',
+        activePath: {
+          activeNodes: ['ui-checkout', 'http-router', 'auth-service', 'session-store'],
+          activeEdges: ['e-ui-http', 'e-http-auth', 'e-auth-db'],
+        },
+        hunks: [
+          {
+            file: 'examples/demo-app/server.mjs',
+            startLine: 119,
+            endLine: 139,
+            note: 'Rejects malformed emails with 400 before minting a random UUID session token.',
+            inlineDiff: [
+              '@@ -119,11 +119,21 @@',
+              '   async function handleLogin(req, res) {',
+              '     const body = await readJsonBody(req);',
+              '-    const email = body.email || "";',
+              '-    sessions.set("demo", { email, plan: "Pro" });',
+              '-    sendJson(res, 200, { authenticated: true });',
+              '+    const email = typeof body.email === \'string\' ? body.email.trim() : \'\';',
+              '+    if (!email || !email.includes(\'@\')) {',
+              '+      sendJson(res, 400, { error: \'Please enter a valid work email address.\' });',
+              '+      return;',
+              '+    }',
+              '+',
+              '+    const sessionId = randomUUID();',
+              '+    const user = { email, plan: \'Pro\' };',
+              '+    sessions.set(sessionId, user);',
+              '+',
+              '+    sendJson(',
+              '+      res,',
+              '+      200,',
+              '+      { authenticated: true, user },',
+              '+      {',
+              '+        \'Set-Cookie\': `${SESSION_COOKIE_NAME}=${encodeURIComponent(sessionId)}; Path=/; HttpOnly; SameSite=Lax`,',
+              '+      },',
+              '+    );',
+              '   }',
+            ].join('\n'),
+          },
+        ],
+      },
+      {
+        id: 'cw-promo-validation',
+        title: 'Case-insensitive SAVE20 promo validation & accessible feedback',
+        tag: 'key-change',
+        summary:
+          'Normalizes promo codes server-side before returning a 20% discount or 400 error, paired with accessible label and status banner markup in the checkout UI.',
+        observations:
+          'Normalizing with trim().toUpperCase() avoids false 400 rejections for lowercase input like "save20" while preserving the raw string in error messages.',
+        linkedStepId: 'apply-promo-code',
+        activePath: {
+          activeNodes: ['ui-checkout', 'http-router', 'promo-service'],
+          activeEdges: ['e-ui-http', 'e-http-promo'],
+        },
+        hunks: [
+          {
+            file: 'examples/demo-app/server.mjs',
+            startLine: 158,
+            endLine: 177,
+            note: 'Server-side promo check returns structured 200 discount metadata or 400 error details.',
+            inlineDiff: [
+              '@@ -158,10 +158,20 @@',
+              '   async function handleApplyPromo(req, res) {',
+              '     const body = await readJsonBody(req);',
+              '-    if (body.code === VALID_PROMO_CODE) {',
+              '-      sendJson(res, 200, { valid: true });',
+              '+    const rawCode = typeof body.code === \'string\' ? body.code.trim() : \'\';',
+              '+    const normalized = rawCode.toUpperCase();',
+              '+',
+              '+    if (normalized === VALID_PROMO_CODE) {',
+              '+      sendJson(res, 200, {',
+              '+        valid: true,',
+              '+        code: VALID_PROMO_CODE,',
+              '+        discountPercent: PROMO_DISCOUNT_PERCENT,',
+              '+        message: \'20% discount applied\',',
+              '+      });',
+              '       return;',
+              '     }',
+              '-    sendJson(res, 400, { valid: false });',
+              '+',
+              '+    sendJson(res, 400, {',
+              '+      valid: false,',
+              '+      error: `Promo code "${rawCode}" is invalid or expired`,',
+              '+    });',
+              '   }',
+            ].join('\n'),
+          },
+          {
+            file: 'examples/demo-app/public/index.html',
+            startLine: 585,
+            endLine: 600,
+            note: 'Associates <label for="promo-code"> for semantic locators and adds a live feedback banner.',
+            inlineDiff: [
+              '@@ -585,8 +585,15 @@',
+              '             <form id="promo-form" class="inline-row" novalidate>',
+              '               <div class="field">',
+              '-                <input id="promo-code" placeholder="Promo code" />',
+              '+                <label for="promo-code">Promo code</label>',
+              '+                <input',
+              '+                  id="promo-code"',
+              '+                  name="promoCode"',
+              '+                  type="text"',
+              '+                  placeholder="Try SAVE20"',
+              '+                  autocomplete="off"',
+              '+                />',
+              '               </div>',
+              '               <button type="submit" class="btn-secondary">Apply promo</button>',
+              '             </form>',
+              '+',
+              '+            <div id="promo-feedback" class="banner hidden" role="status"></div>',
+            ].join('\n'),
+          },
+        ],
+      },
+      {
+        id: 'cw-order-fulfillment',
+        title: 'Server-side cents pricing & async WebSocket fulfillment stages',
+        tag: 'key-change',
+        summary:
+          'Computes subtotal, discount, and total cents strictly on the server, persists the order (201 Created), and streams payment_captured and dispatched updates over /ws.',
+        observations:
+          'Keeping pricing math server-side prevents client-side tampering; scheduled timers are tracked in pendingTimers for clean server shutdown.',
+        linkedStepId: 'place-order-and-stream',
+        activePath: {
+          activeNodes: [
+            'ui-checkout',
+            'ws-client',
+            'http-router',
+            'ws-gateway',
+            'order-service',
+            'order-store',
+            'stripe-gateway',
+            'license-mailer',
+          ],
+          activeEdges: [
+            'e-ui-http',
+            'e-http-order',
+            'e-order-db',
+            'e-order-stripe',
+            'e-stripe-mailer',
+            'e-order-ws',
+            'e-ws-gw',
+          ],
+        },
+        hunks: [
+          {
+            file: 'examples/demo-app/server.mjs',
+            startLine: 191,
+            endLine: 221,
+            note: 'Re-validates promoCode during order creation and kicks off two real-time /ws stages.',
+            inlineDiff: [
+              '@@ -191,12 +191,31 @@',
+              '     const shippingTier = body.shippingTier === \'express\' ? \'express\' : \'standard\';',
+              '-    const totalCents = Number(body.totalCents) || BASE_PRICE_CENTS;',
+              '+    const rawPromo = typeof body.promoCode === \'string\' ? body.promoCode.trim().toUpperCase() : \'\';',
+              '+    const promoCode = rawPromo === VALID_PROMO_CODE ? VALID_PROMO_CODE : null;',
+              '+',
+              '+    const shippingCents = shippingTier === \'express\' ? EXPRESS_SHIPPING_CENTS : 0;',
+              '+    const subtotalCents = BASE_PRICE_CENTS + shippingCents;',
+              '+    const discountCents = promoCode',
+              '+      ? Math.round((subtotalCents * PROMO_DISCOUNT_PERCENT) / 100)',
+              '+      : 0;',
+              '+    const totalCents = subtotalCents - discountCents;',
+              ' ',
+              '     const order = {',
+              '       orderId: `ord_${randomUUID().slice(0, 8)}`,',
+              '       status: \'confirmed\',',
+              '       email,',
+              '       customerName,',
+              '       shippingTier,',
+              '+      promoCode,',
+              '+      subtotalCents,',
+              '+      discountCents,',
+              '       totalCents,',
+              '       createdAt: new Date().toISOString(),',
+              '     };',
+              ' ',
+              '     orders.unshift(order);',
+              '+',
+              '+    scheduleFulfillmentStage(order, \'payment_captured\', fulfillmentDelayMs);',
+              '+    scheduleFulfillmentStage(order, \'dispatched\', fulfillmentDelayMs * 2);',
+              ' ',
+              '     sendJson(res, 201, order);',
+              '   }',
+            ].join('\n'),
+          },
+        ],
+      },
+    ],
+  };
+}
+
 export function buildDemoReply(userText, context = {}) {
   const lower = String(userText || '').toLowerCase();
   const stepTitle = context.currentStepTitle || 'Overview';
@@ -308,6 +517,18 @@ export function buildDemoReply(userText, context = {}) {
       `Demo responder saw a step/error report on "${stepTitle}": ${context.lastError || userText}.`,
       'Make sure the demo server is running on http://127.0.0.1:4173 (`npm run demo`) and try stepping again or replying with "test invalid promo".',
     ].join(' ');
+  }
+
+  const codeRefMatch = String(userText || '').match(/^Regarding\s+([^\s:]+(?::L\d+(?:-L\d+)?)?(?:\s+\([^)]+\))?):/i);
+  if (codeRefMatch) {
+    const ref = codeRefMatch[1];
+    if (lower.includes('promo') || lower.includes('save20') || ref.includes('index.html')) {
+      return `On ${ref}: handleApplyPromo normalizes the code with trim().toUpperCase() before checking SAVE20 (20% off), and the UI pairs <label for="promo-code"> with a live role="status"/role="alert" feedback banner.`;
+    }
+    if (lower.includes('cookie') || lower.includes('login') || lower.includes('session')) {
+      return `On ${ref}: handleLogin validates that email contains "@", generates a randomUUID() session key, stores it in the sessions Map, and sets an HttpOnly SameSite=Lax gb_demo_session cookie.`;
+    }
+    return `On ${ref}: server.mjs re-validates shippingTier and promoCode server-side in cents before persisting the order (201 Created) and broadcasting payment_captured then dispatched over /ws. Ask about "promo", "order", or "websocket" — or say "test invalid promo"!`;
   }
 
   if (lower.includes('network') || lower.includes('ws') || lower.includes('websocket')) {
@@ -425,7 +646,20 @@ export async function runDemoWalkthrough(baseUrl = DEFAULT_BASE_URL) {
   );
   const created = parseToolJsonResult(createdRaw);
   const sessionId = created.sessionId;
-  console.log(`Pushed 5-step demo walkthrough to Glassbox (session: ${sessionId}).`);
+
+  const codePlan = buildDemoCodeWalkthroughPlan();
+  await client.callTool(
+    {
+      name: 'code_walkthrough_create',
+      arguments: { sessionId, ...codePlan },
+    },
+    undefined,
+    { timeout: 60_000 },
+  );
+
+  console.log(
+    `Pushed 5-step live walkthrough + ${codePlan.stops.length}-stop code walkthrough to Glassbox (session: ${sessionId}).`,
+  );
   console.log('Demo chat responder is active. Press Ctrl+C to disconnect.');
 
   while (!shuttingDown) {

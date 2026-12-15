@@ -1,6 +1,10 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { ChatMessage, WalkthroughSessionState } from '../core/types.js';
-import type { BrowserViewportBounds, GlassboxApi } from '../renderer/ipc-types.js';
+import type {
+  BrowserViewportBounds,
+  CodeWalkthroughExportFormat,
+  GlassboxApi,
+} from '../renderer/ipc-types.js';
 
 const api: GlassboxApi = {
   getActiveSession: () => ipcRenderer.invoke('glassbox:get-active-session'),
@@ -27,6 +31,15 @@ const api: GlassboxApi = {
     ipcRenderer.invoke('glassbox:select-snapshot', sessionId, stepIndex),
 
   returnToLive: (sessionId: string) => ipcRenderer.invoke('glassbox:return-to-live', sessionId),
+
+  selectCodeStop: (sessionId: string, index: number) =>
+    ipcRenderer.invoke('glassbox:select-code-stop', sessionId, index),
+
+  toggleCodeStopReviewed: (sessionId: string, stopId: string) =>
+    ipcRenderer.invoke('glassbox:toggle-code-stop-reviewed', sessionId, stopId),
+
+  exportCodeWalkthrough: (sessionId: string, format: CodeWalkthroughExportFormat) =>
+    ipcRenderer.invoke('glassbox:export-code-walkthrough', sessionId, format),
 
   postUserMessage: (sessionId: string, text: string): Promise<ChatMessage> =>
     ipcRenderer.invoke('glassbox:post-user-message', sessionId, text),

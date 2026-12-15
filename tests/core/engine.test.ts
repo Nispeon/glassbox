@@ -4,6 +4,7 @@ import type {
   BrowserCaptureBundle,
   BrowserDriver,
   Clock,
+  CodeWalkthroughPlan,
   ElementLocator,
   StepAction,
   WalkthroughPlan,
@@ -622,6 +623,177 @@ describe('WalkthroughEngine', () => {
       expect(event.status).toBe('message');
       expect(event.message?.id).toBe(errorMsg.id);
       expect(event.context?.lastError).toBe('Expected confirmation banner to be visible');
+    });
+  });
+
+  describe('code walkthrough lifecycle', () => {
+    const sampleDiff = [
+      'diff --git a/src/login.ts b/src/login.ts',
+      '--- a/src/login.ts',
+      '+++ b/src/login.ts',
+      '@@ -1,3 +1,4 @@',
+      ' export function login() {',
+      '+  validateSession();',
+      '   return true;',
+      ' }',
+      'diff --git a/src/metrics.ts b/src/metrics.ts',
+      '--- a/src/metrics.ts',
+      '+++ b/src/metrics.ts',
+      '@@ -1,2 +1,3 @@',
+      ' export function track() {',
+      '+  return 1;',
+      ' }',
+    ].join('\n');
+
+    function makeCodePlan(): CodeWalkthroughPlan {
+      return {
+        title: 'Session hardening',
+        summary: 'Adds session validation on login.',
+        repoPath: '/tmp/sample-repo',
+        baseRef: 'main',
+        headRef: 'HEAD',
+        stops: [
+          {
+            id: 'stop-1',
+            title: 'Validate session on login',
+            tag: 'key-change',
+            summary: 'Calls validateSession() before returning true.',
+            observations: 'Runs synchronously before cookie write.',
+            hunks: [{ file: 'src/login.ts', startLine: 1, endLine: 4 }],
+          },
+          {
+            id: 'stop-2',
+            title: 'Fallback inline stop',
+            tag: 'context',
+            summary: 'Shows inline context.',
+            hunks: [
+              {
+                file: 'src/helper.ts',
+                inlineDiff: '@@ -1,1 +1,2 @@\n export const a = 1;\n+export const b = 2;',
+              },
+            ],
+          },
+        ],
+      };
+    }
+
+    it('creates a standalone code walkthrough session with steps: [] and invokes gitDiffProvider', async () => {
+      const browser = createFakeBrowser();
+      const { clock } = createFakeClock(80_000);
+      const calls: Array<{ repoPath: string; baseRef?: string; headRef?: string }> = [];
+      const engine = createWalkthroughEngine({
+        browser: browser.driver,
+        clock,
+        gitDiffProvider: async (opts) => {
+          calls.push(opts);
+          return sampleDiff;
+        },
+      });
+
+      const session = await engine.createCodeWalkthrough(makeCodePlan());
+
+      expect(calls).toEqual([{ repoPath: '/tmp/sample-repo', baseRef: 'main', headRef: 'HEAD' }]);
+      expect(session.steps).toEqual([]);
+      expect(session.codeWalkthrough).toBeDefined();
+      expect(session.codeWalkthrough!.selectedStopIndex).toBe(0);
+      expect(session.codeWalkthrough!.reviewedStopIds).toEqual([]);
+      expect(session.codeWalkthrough!.stops[0]!.hunks[0]!.source).toBe('git-diff');
+      expect(session.codeWalkthrough!.stops[1]!.hunks[0]!.source).toBe('inline');
+      expect(session.codeWalkthrough!.coverage).toEqual({ coveredFiles: 1, totalFiles: 2 });
+      expect(session.codeWalkthrough!.uncoveredFiles.map((f) => f.file)).toEqual([
+        'src/metrics.ts',
+      ]);
+      expect(engine.getActiveSession()?.sessionId).toBe(session.sessionId);
+    });
+
+    it('attaches code walkthrough to an existing live session when sessionId is passed', async () => {
+      const browser = createFakeBrowser();
+      const { clock } = createFakeClock(85_000);
+      const engine = createWalkthroughEngine({
+        browser: browser.driver,
+        clock,
+        gitDiffProvider: async () => sampleDiff,
+      });
+
+      const live = engine.createSession(makeSamplePlan());
+      const updated = await engine.createCodeWalkthrough(makeCodePlan(), {
+        sessionId: live.sessionId,
+      });
+
+      expect(updated.sessionId).toBe(live.sessionId);
+      expect(updated.steps).toHaveLength(2);
+      expect(updated.codeWalkthrough?.stops).toHaveLength(2);
+    });
+
+    it('supports editCodeWalkthrough, selectCodeStop, toggleCodeStopReviewed, and attaches activeCodeStop to UserEventContext', async () => {
+      const browser = createFakeBrowser();
+      const { clock } = createFakeClock(90_000);
+      const engine = createWalkthroughEngine({
+        browser: browser.driver,
+        clock,
+        gitDiffProvider: async () => sampleDiff,
+      });
+
+      const session = await engine.createCodeWalkthrough(makeCodePlan());
+
+      const edited = await engine.editCodeWalkthrough(session.sessionId, [
+        {
+          op: 'add_stop',
+          stop: {
+            id: 'stop-3',
+            title: 'Track metrics',
+            tag: 'normal',
+            summary: 'Covers metrics file.',
+            hunks: [{ file: 'src/metrics.ts' }],
+          },
+        },
+        {
+          op: 'update_stop',
+          stopId: 'stop-1',
+          patch: { title: 'Validate session (updated)' },
+        },
+        {
+          op: 'reorder_stops',
+          stopIds: ['stop-3', 'stop-1', 'stop-2'],
+        },
+        {
+          op: 'update_meta',
+          title: 'Session hardening v2',
+        },
+      ]);
+
+      expect(edited.codeWalkthrough!.plan.title).toBe('Session hardening v2');
+      expect(edited.codeWalkthrough!.stops.map((s) => s.id)).toEqual([
+        'stop-3',
+        'stop-1',
+        'stop-2',
+      ]);
+      // Selected stop ('stop-1') follows its new index (1) after reorder
+      expect(edited.codeWalkthrough!.selectedStopIndex).toBe(1);
+      expect(edited.codeWalkthrough!.stops[1]!.title).toBe('Validate session (updated)');
+      // Adding stop-3 covered src/metrics.ts
+      expect(edited.codeWalkthrough!.coverage).toEqual({ coveredFiles: 2, totalFiles: 2 });
+      expect(edited.codeWalkthrough!.uncoveredFiles).toEqual([]);
+
+      const selected = engine.selectCodeStop(session.sessionId, 0);
+      expect(selected.codeWalkthrough!.selectedStopIndex).toBe(0);
+      expect(() => engine.selectCodeStop(session.sessionId, 9)).toThrow(/out of bounds/i);
+
+      const reviewed = engine.toggleCodeStopReviewed(session.sessionId, 'stop-3');
+      expect(reviewed.codeWalkthrough!.reviewedStopIds).toEqual(['stop-3']);
+      const unreviewed = engine.toggleCodeStopReviewed(session.sessionId, 'stop-3');
+      expect(unreviewed.codeWalkthrough!.reviewedStopIds).toEqual([]);
+
+      // UserEventContext carries activeCodeStop
+      const waiter = engine.awaitUserEvent(session.sessionId, { timeoutMs: 5_000 });
+      engine.postUserMessage(session.sessionId, 'Why did metrics change?');
+      const event = await waiter;
+      expect(event.status).toBe('message');
+      expect(event.context?.activeCodeStop).toEqual({
+        index: 0,
+        title: 'Track metrics',
+        files: ['src/metrics.ts'],
+      });
     });
   });
 });
