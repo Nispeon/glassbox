@@ -6,6 +6,11 @@ export type ElementLocator =
   | { by: 'testId'; testId: string }
   | { by: 'css'; selector: string };
 
+export interface StepHighlightSpec {
+  locator: ElementLocator;
+  label?: string;
+}
+
 export type StepAction =
   | { type: 'goto'; url: string }
   | { type: 'click'; locator: ElementLocator }
@@ -18,6 +23,11 @@ export type StepAction =
       locator: ElementLocator;
       state?: 'visible' | 'hidden';
       textContains?: string;
+    }
+  | {
+      type: 'highlight';
+      locator: ElementLocator;
+      label?: string;
     };
 
 export type DiagramLayer = 'browser' | 'api' | 'service' | 'db' | 'external';
@@ -81,6 +91,7 @@ export interface WalkthroughStepSpec {
   headline: string;
   action: StepAction;
   spotlightLabel?: string;
+  highlights?: StepHighlightSpec[];
   explanation?: string;
   backendSummary?: string;
   codePointers?: CodePointer[];
@@ -205,7 +216,8 @@ export interface BrowserCaptureBundle {
 export interface BrowserDriver {
   goto(url: string): Promise<void>;
   performAction(action: StepAction, opts?: { spotlightLabel?: string }): Promise<void>;
-  highlight(locator: ElementLocator, label?: string): Promise<void>;
+  highlight(locator: ElementLocator, label?: string, opts?: { append?: boolean }): Promise<void>;
+  highlightMany(targets: StepHighlightSpec[]): Promise<void>;
   clearHighlight(): Promise<void>;
   getCurrentUrl(): Promise<string>;
   captureScreenshot(): Promise<string | undefined>;

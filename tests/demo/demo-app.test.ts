@@ -272,7 +272,11 @@ describe('Demo App Server (examples/demo-app)', () => {
     expect(layers).toEqual(new Set(['browser', 'api', 'service', 'db', 'external']));
 
     const repoRoot = path.resolve(__dirname, '../..');
+    let highlightedStepCount = 0;
     for (const step of parsed.steps) {
+      if (step.highlights && step.highlights.length > 0) {
+        highlightedStepCount += 1;
+      }
       const layout = buildDiagramLayout(parsed.diagram!, step.activePath);
       expect(layout.nodes.some((n) => n.active)).toBe(true);
       expect(step.explanation && step.explanation.split('\n\n').length).toBeGreaterThanOrEqual(3);
@@ -280,5 +284,6 @@ describe('Demo App Server (examples/demo-app)', () => {
         expect(existsSync(path.join(repoRoot, ptr.file))).toBe(true);
       }
     }
+    expect(highlightedStepCount).toBeGreaterThanOrEqual(3);
   });
 });

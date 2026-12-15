@@ -24,6 +24,7 @@ Give a product-minded, visual developer a crisp, step-by-step live browser tour 
    - Keep each step's `headline` to **1–2 punchy sentences** (what happens on screen + what happens in the backend).
    - Put deeper reasoning in `explanation` (it stays collapsed by default until the user unfurls it).
    - Prefer resilient semantic locators (`role` + `name`, `label`, `placeholder`, `testId`, `text`) over brittle CSS paths.
+   - **Direct the user's eye with `highlights`:** Attach `highlights: [{ locator, label }]` to steps (especially after `goto` or `click`) to spotlight one or multiple UI elements the reviewer should inspect (e.g., a newly rendered badge, updated total, or changed table section)—Glassbox scrolls the primary target into view, draws numbered pulsing spotlights when multiple targets are given, and captures them in the step snapshot. Use `action: { type: "highlight", locator, label }` when a step only needs to focus attention without clicking.
    - Author a **PR-wide animated flow diagram** (`diagram`) using the 5 layers (`browser`, `api`, `service`, `db`, `external`), with concise `note` and `fileRef` on key nodes, and set each step's `activePath` (`activeNodes`, `activeEdges`) so the active backend path animates at every step.
    - Attach a step-specific `diagram` when a single step introduces a complex sub-flow.
 
@@ -35,7 +36,7 @@ Give a product-minded, visual developer a crisp, step-by-step live browser tour 
    - When `walkthrough_await_user` returns:
      - **`status: "message"`**: Read the user's message and the attached `context` (active step, URL, captured network/WebSocket/console logs, errors).
        - If they ask a question, inspect the codebase if needed and answer concisely via `walkthrough_reply`.
-       - If they ask to test an edge case off-script, use `browser_click` / `browser_fill` / `browser_navigate` / `browser_highlight` / `browser_snapshot`, then explain what happened via `walkthrough_reply`.
+       - If they ask to test an edge case off-script or want to see where something lives on screen, use `browser_click` / `browser_fill` / `browser_navigate` / `browser_highlight` (supports single `locator` or multiple `targets`) / `browser_clear_highlight` / `browser_snapshot`, then explain what happened via `walkthrough_reply`.
        - If a step failed or they want a new/updated step or diagram, patch the live walkthrough via `walkthrough_edit_plan` or `diagram_update`, then reply via `walkthrough_reply`.
        - Then call `walkthrough_await_user` again to keep listening.
      - **`status: "still_waiting"`**: The user is still inspecting—quietly call `walkthrough_await_user` again.

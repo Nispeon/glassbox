@@ -5,6 +5,7 @@ import type {
   ElementLocator,
   NetworkCapture,
   StepAction,
+  StepHighlightSpec,
   WebSocketCapture,
 } from '../core/types.js';
 import {
@@ -462,35 +463,81 @@ export function createCdpBrowserDriver(
     }
   }
 
-  async function highlightObjectId(objectId: string, label?: string): Promise<void> {
+  async function highlightObjectId(
+    objectId: string,
+    label?: string,
+    opts?: {
+      append?: boolean;
+      index?: number;
+      total?: number;
+      scrollIntoView?: boolean;
+    },
+  ): Promise<void> {
     await callOnElement(
       objectId,
-      `function(badgeLabel) {
-        if (typeof window.__glassboxSpotlightCleanup === 'function') {
-          window.__glassboxSpotlightCleanup();
+      `function(badgeLabel, append, index, total, shouldScroll) {
+        const clearAll = () => {
+          if (Array.isArray(window.__glassboxSpotlights)) {
+            const existingFns = window.__glassboxSpotlights.slice();
+            window.__glassboxSpotlights = [];
+            for (let i = 0; i < existingFns.length; i++) {
+              try { existingFns[i](); } catch {}
+            }
+          }
+          if (typeof window.__glassboxSpotlightCleanup === 'function') {
+            const legacy = window.__glassboxSpotlightCleanup;
+            delete window.__glassboxSpotlightCleanup;
+            try { legacy(); } catch {}
+          }
+          const existing = document.querySelectorAll('[data-glassbox-spotlight="true"]');
+          for (let i = 0; i < existing.length; i++) existing[i].remove();
+        };
+
+        if (!append) {
+          clearAll();
         }
-        const existing = document.querySelectorAll('[data-glassbox-spotlight="true"]');
-        for (let i = 0; i < existing.length; i++) existing[i].remove();
+
+        if (!document.querySelector('style[data-glassbox-spotlight-style="true"]')) {
+          const styleEl = document.createElement('style');
+          styleEl.setAttribute('data-glassbox-spotlight-style', 'true');
+          styleEl.textContent = '@keyframes gb-spotlight-pulse { 0%, 100% { box-shadow: 0 0 0 4px rgba(56, 189, 248, 0.28), 0 0 18px rgba(56, 189, 248, 0.6); } 50% { box-shadow: 0 0 0 7px rgba(56, 189, 248, 0.16), 0 0 28px rgba(14, 165, 233, 0.85); } }';
+          (document.head || document.documentElement).appendChild(styleEl);
+        }
 
         const target = this;
+        if (shouldScroll && typeof target.scrollIntoView === 'function') {
+          const preRect = target.getBoundingClientRect();
+          const outOfView =
+            preRect.top < 16 ||
+            preRect.bottom > window.innerHeight - 16 ||
+            preRect.left < 0 ||
+            preRect.right > window.innerWidth;
+          if (outOfView) {
+            target.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+          }
+        }
+
         const pad = 4;
         const ring = document.createElement('div');
         ring.setAttribute('data-glassbox-spotlight', 'true');
+        if (total > 1 && index > 0) {
+          ring.setAttribute('data-glassbox-spotlight-index', String(index));
+        }
         Object.assign(ring.style, {
           position: 'fixed',
           borderRadius: '8px',
           border: '2px solid #38bdf8',
           boxShadow: '0 0 0 4px rgba(56, 189, 248, 0.25), 0 0 18px rgba(56, 189, 248, 0.6)',
+          animation: 'gb-spotlight-pulse 2s ease-in-out infinite',
           pointerEvents: 'none',
           zIndex: '2147483647',
           boxSizing: 'border-box',
         });
 
         let badge = null;
-        if (badgeLabel) {
+        if (badgeLabel || (total > 1 && index > 0)) {
           badge = document.createElement('div');
           badge.setAttribute('data-glassbox-spotlight-label', 'true');
-          badge.textContent = badgeLabel;
           Object.assign(badge.style, {
             position: 'absolute',
             left: '0px',
@@ -503,9 +550,35 @@ export function createCdpBrowserDriver(
             padding: '5px 8px',
             borderRadius: '6px',
             whiteSpace: 'nowrap',
-            boxShadow: '0 2px 8px rgba(0, 0, 0, 0.35)',
+            boxShadow: '0 2px 10px rgba(0, 0, 0, 0.4)',
             pointerEvents: 'none',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '6px',
           });
+          if (total > 1 && index > 0) {
+            const num = document.createElement('span');
+            num.setAttribute('data-glassbox-spotlight-num', 'true');
+            num.textContent = String(index);
+            Object.assign(num.style, {
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              minWidth: '16px',
+              height: '16px',
+              padding: '0 4px',
+              borderRadius: '999px',
+              background: 'rgba(3, 21, 37, 0.35)',
+              fontSize: '10.5px',
+              fontWeight: '700',
+            });
+            badge.appendChild(num);
+          }
+          if (badgeLabel) {
+            const textNode = document.createElement('span');
+            textNode.textContent = badgeLabel;
+            badge.appendChild(textNode);
+          }
           ring.appendChild(badge);
         }
 
@@ -519,8 +592,9 @@ export function createCdpBrowserDriver(
           window.removeEventListener('scroll', sync, true);
           window.removeEventListener('resize', sync);
           ring.remove();
-          if (window.__glassboxSpotlightCleanup === cleanup) {
-            delete window.__glassboxSpotlightCleanup;
+          if (Array.isArray(window.__glassboxSpotlights)) {
+            const idx = window.__glassboxSpotlights.indexOf(cleanup);
+            if (idx !== -1) window.__glassboxSpotlights.splice(idx, 1);
           }
         };
 
@@ -549,12 +623,24 @@ export function createCdpBrowserDriver(
           ring.style.width = (rect.width + pad * 2) + 'px';
           ring.style.height = (rect.height + pad * 2) + 'px';
           if (badge) {
-            badge.style.top = rect.top < 32 ? 'calc(100% + 6px)' : '-28px';
+            badge.style.top = rect.top < 36 ? 'calc(100% + 6px)' : '-30px';
+            const badgeWidth = badge.offsetWidth || 0;
+            if (badgeWidth > 0 && rect.left + badgeWidth > window.innerWidth - 8) {
+              badge.style.left = 'auto';
+              badge.style.right = '0px';
+            } else {
+              badge.style.left = '0px';
+              badge.style.right = 'auto';
+            }
           }
         };
 
         (document.documentElement || document.body).appendChild(ring);
-        window.__glassboxSpotlightCleanup = cleanup;
+        if (!Array.isArray(window.__glassboxSpotlights)) {
+          window.__glassboxSpotlights = [];
+        }
+        window.__glassboxSpotlights.push(cleanup);
+        window.__glassboxSpotlightCleanup = clearAll;
         window.addEventListener('scroll', sync, true);
         window.addEventListener('resize', sync);
         sync();
@@ -572,7 +658,13 @@ export function createCdpBrowserDriver(
         };
         rafId = requestAnimationFrame(tick);
       }`,
-      [label ?? ''],
+      [
+        label ?? '',
+        Boolean(opts?.append),
+        opts?.index ?? 0,
+        opts?.total ?? 1,
+        opts?.scrollIntoView !== false,
+      ],
     );
   }
 
@@ -617,20 +709,59 @@ export function createCdpBrowserDriver(
 
   async function clearHighlight(): Promise<void> {
     await evaluateValue<void>(`(() => {
+      if (Array.isArray(window.__glassboxSpotlights)) {
+        const fns = window.__glassboxSpotlights.slice();
+        window.__glassboxSpotlights = [];
+        for (let i = 0; i < fns.length; i++) {
+          try { fns[i](); } catch {}
+        }
+      }
       if (typeof window.__glassboxSpotlightCleanup === 'function') {
-        window.__glassboxSpotlightCleanup();
+        const legacy = window.__glassboxSpotlightCleanup;
+        delete window.__glassboxSpotlightCleanup;
+        try { legacy(); } catch {}
       }
       const els = document.querySelectorAll('[data-glassbox-spotlight="true"]');
       for (let i = 0; i < els.length; i++) els[i].remove();
     })()`);
   }
 
-  async function highlight(locator: ElementLocator, label?: string): Promise<void> {
-    const objectId = await resolveElementOrThrow(locator);
+  async function highlight(
+    locator: ElementLocator,
+    label?: string,
+    opts?: { append?: boolean },
+  ): Promise<void> {
+    const objectId = await waitForVisibleElement(locator, actionTimeoutMs);
     try {
-      await highlightObjectId(objectId, label);
+      await highlightObjectId(objectId, label, { append: opts?.append });
     } finally {
       await releaseObject(objectId);
+    }
+  }
+
+  async function highlightMany(targets: StepHighlightSpec[]): Promise<void> {
+    if (targets.length === 0) {
+      await clearHighlight();
+      return;
+    }
+
+    const resolvedObjectIds: string[] = [];
+    try {
+      for (const target of targets) {
+        const objectId = await waitForVisibleElement(target.locator, actionTimeoutMs);
+        resolvedObjectIds.push(objectId);
+      }
+
+      for (let i = 0; i < resolvedObjectIds.length; i++) {
+        await highlightObjectId(resolvedObjectIds[i]!, targets[i]!.label, {
+          append: i > 0,
+          index: i + 1,
+          total: resolvedObjectIds.length,
+          scrollIntoView: i === 0,
+        });
+      }
+    } finally {
+      await Promise.all(resolvedObjectIds.map((id) => releaseObject(id)));
     }
   }
 
@@ -907,6 +1038,16 @@ export function createCdpBrowserDriver(
           await sleep(POLL_INTERVAL_MS);
         }
       }
+
+      case 'highlight': {
+        const objectId = await waitForVisibleElement(action.locator, actionTimeoutMs);
+        try {
+          await highlightObjectId(objectId, action.label ?? label);
+        } finally {
+          await releaseObject(objectId);
+        }
+        return;
+      }
     }
   }
 
@@ -1059,6 +1200,7 @@ export function createCdpBrowserDriver(
     goto,
     performAction,
     highlight,
+    highlightMany,
     clearHighlight,
     getCurrentUrl,
     captureScreenshot,

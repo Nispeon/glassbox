@@ -4,6 +4,7 @@ import {
   DiagramSpecSchema,
   ElementLocatorSchema,
   PlanEditOpSchema,
+  StepHighlightSpecSchema,
   WalkthroughPlanSchema,
 } from '../core/schemas.js';
 import type {
@@ -148,9 +149,9 @@ export function createGlassboxMcpServer(deps: GlassboxMcpServerDeps): McpServer 
                 focusLine,
                 '',
                 '1. Inspect the git diff to map out the user-facing UI flow and backend endpoints/services/DB changes.',
-                '2. Build 3-8 crisp steps with 1-2 sentence headlines, collapsed deeper explanations, semantic locators, real codePointers, and a step-synced animated flow diagram.',
+                '2. Build 3-8 crisp steps with 1-2 sentence headlines, collapsed deeper explanations, semantic locators, step `highlights` (or `action: { type: "highlight" }`) pointing directly at the UI elements the user should inspect, real codePointers, and a step-synced animated flow diagram.',
                 '3. Call `walkthrough_create` to launch the walkthrough in Glassbox.',
-                '4. Stay connected via `walkthrough_await_user` and `walkthrough_reply` (using `walkthrough_edit_plan`, `diagram_update`, and `browser_*` tools when asked) until the walkthrough ends or pauses.',
+                '4. Stay connected via `walkthrough_await_user` and `walkthrough_reply` (using `walkthrough_edit_plan`, `diagram_update`, and `browser_*` tools including `browser_highlight` / `browser_clear_highlight` when asked) until the walkthrough ends or pauses.',
               ]
                 .filter((line) => line !== undefined)
                 .join('\n'),
@@ -511,19 +512,49 @@ export function createGlassboxMcpServer(deps: GlassboxMcpServerDeps): McpServer 
   server.registerTool(
     'browser_highlight',
     {
-      description: 'Spotlight/highlight an element in the embedded browser with an optional label.',
+      description:
+        'Spotlight/highlight one or multiple elements in the embedded browser with optional labels so the user immediately sees where to look. Pass either `locator` (+ optional `label`, `append`) for a single element, or `targets` for multiple numbered spotlights at once.',
       inputSchema: {
-        locator: ElementLocatorSchema,
+        locator: ElementLocatorSchema.optional(),
         label: z.string().optional(),
+        append: z.boolean().optional(),
+        targets: z.array(StepHighlightSpecSchema).min(1).optional(),
       },
     },
-    async ({ locator, label }) => {
+    async ({ locator, label, append, targets }) => {
+      if (targets && targets.length > 0) {
+        const result = await bridgeJson<{ ok: boolean }>('/browser/highlight', {
+          method: 'POST',
+          body: { targets },
+        });
+        return jsonToolResult(result);
+      }
+      if (!locator) {
+        throw new Error(
+          'browser_highlight requires either `locator` or a non-empty `targets` array.',
+        );
+      }
       const result = await bridgeJson<{ ok: boolean }>('/browser/highlight', {
         method: 'POST',
         body: {
           locator,
           ...(label !== undefined ? { label } : {}),
+          ...(append !== undefined ? { append } : {}),
         },
+      });
+      return jsonToolResult(result);
+    },
+  );
+
+  server.registerTool(
+    'browser_clear_highlight',
+    {
+      description: 'Clear all active spotlight highlights in the embedded browser.',
+      inputSchema: {},
+    },
+    async () => {
+      const result = await bridgeJson<{ ok: boolean }>('/browser/clear-highlight', {
+        method: 'POST',
       });
       return jsonToolResult(result);
     },

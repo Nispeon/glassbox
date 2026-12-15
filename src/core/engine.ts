@@ -459,6 +459,9 @@ export function createWalkthroughEngine(deps: WalkthroughEngineDeps): Walkthroug
       try {
         await browser.beginStepCapture();
         await browser.performAction(action, { spotlightLabel });
+        if (step.spec.highlights && step.spec.highlights.length > 0) {
+          await browser.highlightMany(step.spec.highlights);
+        }
         const bundle = await browser.endStepCapture();
         const currentUrl = await browser.getCurrentUrl();
         const screenshotDataUrl = await browser.captureScreenshot();

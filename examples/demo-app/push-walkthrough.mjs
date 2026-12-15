@@ -121,6 +121,10 @@ export function buildDemoWalkthroughPlan(baseUrl = DEFAULT_BASE_URL) {
           'Opens the checkout page, checks the current session cookie via GET /api/me, and establishes a live /ws fulfillment socket.',
         action: { type: 'goto', url: '/' },
         spotlightLabel: 'Initial Page Load + /ws',
+        highlights: [
+          { locator: { by: 'testId', testId: 'auth-card' }, label: 'Workspace sign-in' },
+          { locator: { by: 'testId', testId: 'ws-status' }, label: 'Live /ws status' },
+        ],
         backendSummary: 'GET / -> 200 HTML, GET /api/me -> { authenticated: false }, WS /ws -> connected',
         explanation: [
           'When the browser navigates to the root route, Node serves the single-file checkout application from examples/demo-app/public/index.html with Cache-Control: no-store so iterative edits are immediately visible.',
@@ -163,6 +167,9 @@ export function buildDemoWalkthroughPlan(baseUrl = DEFAULT_BASE_URL) {
           locator: { by: 'role', role: 'button', name: 'Sign in' },
         },
         spotlightLabel: 'POST /api/login',
+        highlights: [
+          { locator: { by: 'testId', testId: 'user-badge' }, label: 'Signed in via HttpOnly cookie' },
+        ],
         backendSummary: 'POST /api/login -> 200 OK + Set-Cookie: gb_demo_session=...; HttpOnly',
         explanation: [
           'Submitting the Workspace Account form dispatches a JSON POST to /api/login with the email field. The backend validates that an @-containing email was supplied, returning 400 if invalid.',
@@ -222,6 +229,10 @@ export function buildDemoWalkthroughPlan(baseUrl = DEFAULT_BASE_URL) {
           locator: { by: 'role', role: 'button', name: 'Apply promo' },
         },
         spotlightLabel: 'POST /api/promo -> 200',
+        highlights: [
+          { locator: { by: 'css', selector: '#discount-row' }, label: '20% promo discount' },
+          { locator: { by: 'css', selector: '#total-price' }, label: 'Updated total ($96.00)' },
+        ],
         backendSummary: 'POST /api/promo { code: "SAVE20" } -> 200 { valid: true, discountPercent: 20 }',
         explanation: [
           'Clicking Apply promo sends POST /api/promo with { code: "SAVE20" }. On the server, handleApplyPromo trims and uppercases the input so case variations like save20 also succeed cleanly.',
@@ -251,6 +262,10 @@ export function buildDemoWalkthroughPlan(baseUrl = DEFAULT_BASE_URL) {
           locator: { by: 'role', role: 'button', name: 'Place Order' },
         },
         spotlightLabel: 'POST /api/orders + WS stream',
+        highlights: [
+          { locator: { by: 'testId', testId: 'order-confirmation' }, label: 'Order created (201)' },
+          { locator: { by: 'testId', testId: 'fulfillment-feed' }, label: 'Live WebSocket stages' },
+        ],
         backendSummary: 'POST /api/orders -> 201 Created + WS frames: payment_captured, dispatched',
         explanation: [
           'Clicking Place Order posts { customerName, email, shippingTier, promoCode } to /api/orders. The server validates non-empty customerName and email (returning 400 otherwise), computes subtotalCents, discountCents, and totalCents server-side, and persists the order in memory.',

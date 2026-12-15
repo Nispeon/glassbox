@@ -32,6 +32,11 @@ export const ElementLocatorSchema = z.discriminatedUnion('by', [
   }),
 ]);
 
+export const StepHighlightSpecSchema = z.object({
+  locator: ElementLocatorSchema,
+  label: z.string().optional(),
+});
+
 export const StepActionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('goto'), url: z.string().min(1) }),
   z.object({ type: z.literal('click'), locator: ElementLocatorSchema }),
@@ -52,6 +57,11 @@ export const StepActionSchema = z.discriminatedUnion('type', [
     locator: ElementLocatorSchema,
     state: z.enum(['visible', 'hidden']).optional(),
     textContains: z.string().optional(),
+  }),
+  z.object({
+    type: z.literal('highlight'),
+    locator: ElementLocatorSchema,
+    label: z.string().optional(),
   }),
 ]);
 
@@ -96,6 +106,7 @@ export const WalkthroughStepSpecSchema = z.object({
   headline: z.string().min(1),
   action: StepActionSchema,
   spotlightLabel: z.string().optional(),
+  highlights: z.array(StepHighlightSpecSchema).optional(),
   explanation: z.string().optional(),
   backendSummary: z.string().optional(),
   codePointers: z.array(CodePointerSchema).optional(),
