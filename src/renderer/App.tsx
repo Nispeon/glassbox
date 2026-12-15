@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { AgentConnectionState, ChatMessage, WalkthroughSessionState } from '../core/types.js';
 import { ChatPanel } from './components/ChatPanel.js';
 import { CodeWalkthroughView } from './components/CodeWalkthroughView.js';
+import { getGuidedTourSteps } from './components/demo-tour-steps.js';
 import { GlassboxLogo } from './components/GlassboxLogo.js';
+import { GuidedTourOverlay } from './components/GuidedTourOverlay.js';
 import { StepInspector } from './components/StepInspector.js';
 import { TransportBar } from './components/TransportBar.js';
 import type { GlassboxApi } from './ipc-types.js';
@@ -10,6 +12,8 @@ import type { GlassboxApi } from './ipc-types.js';
 export interface AppProps {
   api?: GlassboxApi;
   liveViewport?: ReactNode;
+  tourOpen?: boolean;
+  onTourOpenChange?: (open: boolean) => void;
 }
 
 const AGENT_STATUS_LABELS: Record<AgentConnectionState, string> = {
@@ -33,7 +37,7 @@ function appendChatMessage(
   };
 }
 
-export function App({ api, liveViewport }: AppProps) {
+export function App({ api, liveViewport, tourOpen, onTourOpenChange }: AppProps) {
   const resolvedApi = api ?? (typeof window !== 'undefined' ? window.glassbox : undefined);
   const [session, setSession] = useState<WalkthroughSessionState | null>(null);
   const [urlInput, setUrlInput] = useState('');
@@ -42,9 +46,46 @@ export function App({ api, liveViewport }: AppProps) {
   const [diagramModalOpen, setDiagramModalOpen] = useState(false);
   const [viewMode, setViewMode] = useState<'live' | 'code'>('live');
   const [codeDrawerOpen, setCodeDrawerOpen] = useState(false);
+  const [internalTourOpen, setInternalTourOpen] = useState(false);
+  const [tourStepIndex, setTourStepIndex] = useState(0);
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const lastSessionIdRef = useRef<string | null>(null);
+  const prevTourOpenRef = useRef(false);
+
+  const isTourOpen = tourOpen ?? internalTourOpen;
+  const setTourOpen = useCallback(
+    (next: boolean) => {
+      if (next) {
+        setTourStepIndex(0);
+      }
+      if (tourOpen === undefined) {
+        setInternalTourOpen(next);
+      }
+      onTourOpenChange?.(next);
+    },
+    [tourOpen, onTourOpenChange],
+  );
+
+  useEffect(() => {
+    if (isTourOpen && !prevTourOpenRef.current) {
+      setTourStepIndex(0);
+    }
+    prevTourOpenRef.current = isTourOpen;
+  }, [isTourOpen]);
+
+  const tourSteps = useMemo(
+    () => getGuidedTourSteps(Boolean(session?.codeWalkthrough)),
+    [session?.codeWalkthrough],
+  );
+  const activeTourStepIndex =
+    tourSteps.length > 0 ? Math.min(Math.max(0, tourStepIndex), tourSteps.length - 1) : 0;
+  const activeTourStep = isTourOpen ? tourSteps[activeTourStepIndex] : undefined;
+
+  useEffect(() => {
+    if (!isTourOpen || !activeTourStep) return;
+    setViewMode(activeTourStep.mode);
+  }, [isTourOpen, activeTourStep]);
 
   const applyIncomingSession = useCallback((nextState: WalkthroughSessionState | null) => {
     setSession(nextState);
@@ -94,7 +135,20 @@ export function App({ api, liveViewport }: AppProps) {
     session !== null &&
     viewMode === 'live' &&
     session.viewingSnapshotIndex === null &&
-    !diagramModalOpen;
+    !diagramModalOpen &&
+    !isTourOpen;
+
+  const tourPreviewStep = useMemo(() => {
+    if (!session) return null;
+    const current =
+      session.currentStepIndex >= 0 ? session.steps[session.currentStepIndex] : undefined;
+    if (current?.snapshot?.screenshotDataUrl) return current;
+    for (let i = session.steps.length - 1; i >= 0; i -= 1) {
+      const candidate = session.steps[i];
+      if (candidate?.snapshot?.screenshotDataUrl) return candidate;
+    }
+    return current ?? session.steps[0] ?? null;
+  }, [session]);
 
   const syncBrowserBounds = useCallback(() => {
     if (!resolvedApi) return;
@@ -149,7 +203,7 @@ export function App({ api, liveViewport }: AppProps) {
         </div>
 
         {session ? (
-          <div className="gb-segmented" role="tablist" aria-label="Walkthrough view">
+          <div className="gb-segmented" role="tablist" aria-label="Walkthrough view" data-tour="view-switcher">
             <button
               type="button"
               role="tab"
@@ -204,6 +258,15 @@ export function App({ api, liveViewport }: AppProps) {
         )}
 
         <div className="gb-topbar-actions">
+          {session?.plan.prRef === 'demo/express-checkout' && tourOpen === undefined ? (
+            <button
+              type="button"
+              className={`gb-btn gb-btn--sm ${isTourOpen ? 'gb-btn--primary' : ''}`}
+              onClick={() => setTourOpen(true)}
+            >
+              Guided Tour
+            </button>
+          ) : null}
           {viewMode === 'code' && session?.codeWalkthrough ? (
             <button
               type="button"
@@ -253,6 +316,7 @@ export function App({ api, liveViewport }: AppProps) {
           onRightDrawerOpenChange={setCodeDrawerOpen}
           diagramModalOpen={diagramModalOpen}
           onDiagramModalOpenChange={setDiagramModalOpen}
+          tourOpen={isTourOpen}
           onSelectStop={(index) => {
             if (!resolvedApi) return;
             void resolvedApi
@@ -329,7 +393,12 @@ export function App({ api, liveViewport }: AppProps) {
             />
           ) : null}
 
-          <div className="gb-viewport" data-testid="browser-viewport" ref={viewportRef}>
+          <div
+            className="gb-viewport"
+            data-testid="browser-viewport"
+            data-tour="live-viewport"
+            ref={viewportRef}
+          >
             {liveViewport !== undefined ? (
               <div
                 className="gb-live-viewport-host"
@@ -395,7 +464,25 @@ export function App({ api, liveViewport }: AppProps) {
                 </div>
               </>
             ) : liveViewport === undefined ? (
-              <div className="gb-live-placeholder">Live browser active</div>
+              isTourOpen ? (
+                <div className="gb-snapshot-body gb-tour-preview-body">
+                  {tourPreviewStep?.snapshot?.screenshotDataUrl ? (
+                    <img
+                      className="gb-snapshot-img"
+                      src={tourPreviewStep.snapshot.screenshotDataUrl}
+                      alt={`${tourPreviewStep.spec.title} preview`}
+                    />
+                  ) : (
+                    <div className="gb-snapshot-fallback">
+                      <strong>{tourPreviewStep?.spec.title ?? session.plan.title}</strong>
+                      <p>{tourPreviewStep?.snapshot?.url ?? session.liveUrl}</p>
+                      <p>Live browser paused while the guided tour is open.</p>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="gb-live-placeholder">Live browser active</div>
+              )
             ) : null}
           </div>
         </section>
@@ -430,6 +517,7 @@ export function App({ api, liveViewport }: AppProps) {
                 session={session}
                 diagramModalOpen={diagramModalOpen}
                 onDiagramModalOpenChange={setDiagramModalOpen}
+                forceNetworkOpen={Boolean(activeTourStep?.openNetworkDrawer)}
                 onSendErrorToAgent={(stepIndex) => {
                   if (!resolvedApi) return;
                   void resolvedApi
@@ -463,6 +551,7 @@ export function App({ api, liveViewport }: AppProps) {
                 messages={session.chat}
                 disabled={session.agentState === 'ended'}
                 height={chatHeight}
+                dataTour="agent-chat"
                 onSendMessage={(text) => {
                   if (!resolvedApi) return;
                   void resolvedApi
@@ -479,6 +568,14 @@ export function App({ api, liveViewport }: AppProps) {
         </aside>
       </div>
       ) : null}
+
+      <GuidedTourOverlay
+        open={isTourOpen && session !== null}
+        steps={tourSteps}
+        stepIndex={activeTourStepIndex}
+        onStepIndexChange={setTourStepIndex}
+        onClose={() => setTourOpen(false)}
+      />
     </div>
   );
 }

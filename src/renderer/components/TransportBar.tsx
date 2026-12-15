@@ -38,7 +38,7 @@ export function TransportBar({
   }, [focusedStepIndex]);
 
   return (
-    <div className="gb-transport">
+    <div className="gb-transport" data-tour="transport-bar">
       <div className="gb-step-pills" role="list" aria-label="Walkthrough steps">
         {session.steps.map((step, index) => {
           const isViewingSnapshot = session.viewingSnapshotIndex === index;

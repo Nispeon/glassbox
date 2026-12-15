@@ -73,6 +73,7 @@ export interface StepInspectorProps {
   session: WalkthroughSessionState;
   diagramModalOpen: boolean;
   onDiagramModalOpenChange: (open: boolean) => void;
+  forceNetworkOpen?: boolean;
   onSendErrorToAgent?: (stepIndex: number) => void;
 }
 
@@ -80,6 +81,7 @@ export function StepInspector({
   session,
   diagramModalOpen,
   onDiagramModalOpenChange,
+  forceNetworkOpen = false,
   onSendErrorToAgent,
 }: StepInspectorProps) {
   const inspectedIndex =
@@ -156,7 +158,7 @@ export function StepInspector({
       ) : null}
 
       {diagramLayout ? (
-        <div className="gb-drawer">
+        <div className="gb-drawer" data-tour="flow-diagram">
           <button
             type="button"
             className="gb-drawer-toggle"
@@ -179,7 +181,7 @@ export function StepInspector({
         </div>
       ) : null}
 
-      <NetworkDrawer step={step} />
+      <NetworkDrawer step={step} forceOpen={forceNetworkOpen} />
 
       <div className="gb-drawer">
         <button

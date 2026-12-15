@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { StepRuntimeState } from '../../core/types.js';
 
 export interface NetworkDrawerProps {
   step: StepRuntimeState;
+  forceOpen?: boolean;
 }
 
 function formatPayload(raw: string): string {
@@ -18,9 +19,31 @@ function isErrorStatus(status?: number, errorText?: string): boolean {
   return status !== undefined && status >= 400;
 }
 
-export function NetworkDrawer({ step }: NetworkDrawerProps) {
-  const [open, setOpen] = useState(false);
+export function NetworkDrawer({ step, forceOpen = false }: NetworkDrawerProps) {
+  const drawerRef = useRef<HTMLDivElement | null>(null);
+  const [open, setOpen] = useState(forceOpen);
   const [expandedRequests, setExpandedRequests] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    if (!forceOpen) return;
+    setOpen(true);
+  }, [forceOpen]);
+
+  useEffect(() => {
+    if (!forceOpen || !open) return;
+    const el = drawerRef.current;
+    if (!el || typeof el.scrollIntoView !== 'function') return;
+
+    if (typeof requestAnimationFrame === 'function') {
+      const rafId = requestAnimationFrame(() => {
+        el.scrollIntoView({ block: 'start', inline: 'nearest' });
+      });
+      return () => cancelAnimationFrame(rafId);
+    }
+
+    el.scrollIntoView({ block: 'start', inline: 'nearest' });
+    return undefined;
+  }, [forceOpen, open]);
 
   const network = step.snapshot?.network ?? [];
   const webSockets = step.snapshot?.webSockets ?? [];
@@ -34,7 +57,7 @@ export function NetworkDrawer({ step }: NetworkDrawerProps) {
   };
 
   return (
-    <div className="gb-drawer">
+    <div ref={drawerRef} className="gb-drawer" data-tour="network-drawer">
       <button
         type="button"
         className="gb-drawer-toggle"

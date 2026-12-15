@@ -22,6 +22,7 @@ export interface DiffHunkCardProps {
   hunks: ParsedDiffHunk[];
   source?: 'git-diff' | 'inline' | 'missing';
   mode: 'split' | 'unified';
+  dataTour?: string;
   selectionActive?: boolean;
   onSelectionStart?: () => void;
   onAskAboutHunk?: (info: DiffAskTarget) => void;
@@ -133,6 +134,7 @@ export function DiffHunkCard({
   hunks,
   source,
   mode,
+  dataTour,
   selectionActive = true,
   onSelectionStart,
   onAskAboutHunk,
@@ -354,7 +356,7 @@ export function DiffHunkCard({
   };
 
   return (
-    <article className="gb-diff-card">
+    <article className="gb-diff-card" data-tour={dataTour}>
       <header className="gb-diff-card-header">
         <div className="gb-diff-file-group">
           <span className="gb-diff-file-path" title={displayFile}>

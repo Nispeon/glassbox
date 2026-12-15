@@ -11,6 +11,7 @@ export interface CodeWalkthroughViewProps {
   onRightDrawerOpenChange: (open: boolean) => void;
   diagramModalOpen: boolean;
   onDiagramModalOpenChange: (open: boolean) => void;
+  tourOpen?: boolean;
   onSelectStop: (index: number) => void;
   onToggleReviewed: (stopId: string) => void;
   onExport: (format: 'markdown' | 'html') => void;
@@ -42,6 +43,7 @@ export function CodeWalkthroughView({
   onRightDrawerOpenChange,
   diagramModalOpen,
   onDiagramModalOpenChange,
+  tourOpen = false,
   onSelectStop,
   onToggleReviewed,
   onExport,
@@ -69,7 +71,7 @@ export function CodeWalkthroughView({
 
   const keyHandlerRef = useRef<(event: KeyboardEvent) => void>(() => undefined);
   keyHandlerRef.current = (event: KeyboardEvent) => {
-    if (!cw || diagramModalOpen) return;
+    if (!cw || diagramModalOpen || tourOpen) return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     if (isEditableTarget(event.target)) return;
 
@@ -151,10 +153,19 @@ export function CodeWalkthroughView({
     onRightDrawerOpenChange(true);
   };
 
+  const stageHasDiffCards = viewingUncovered
+    ? cw.uncoveredFiles.length > 0
+    : Boolean(activeStop && activeStop.hunks.length > 0);
+
   return (
     <div className="gb-cw-shell">
       {!railCollapsed ? (
-        <aside className="gb-cw-rail" data-testid="code-stops-rail" aria-label="Code walkthrough stops">
+        <aside
+          className="gb-cw-rail"
+          data-testid="code-stops-rail"
+          data-tour="code-stops-rail"
+          aria-label="Code walkthrough stops"
+        >
           <div className="gb-cw-rail-header">
             <div className="gb-cw-rail-title-row">
               <span className="gb-section-label">Walkthrough Stops</span>
@@ -252,7 +263,7 @@ export function CodeWalkthroughView({
           ) : null}
         </aside>
       ) : (
-        <div className="gb-cw-rail-collapsed">
+        <div className="gb-cw-rail-collapsed" data-tour="code-stops-rail">
           <button
             type="button"
             className="gb-btn gb-btn--sm"
@@ -265,7 +276,10 @@ export function CodeWalkthroughView({
         </div>
       )}
 
-      <main className="gb-cw-stage">
+      <main
+        className="gb-cw-stage"
+        data-tour={!stageHasDiffCards ? 'code-diff-stage' : undefined}
+      >
         {viewingUncovered ? (
           <>
             <header className="gb-cw-stage-header">
@@ -324,6 +338,7 @@ export function CodeWalkthroughView({
                     status={file.status}
                     hunks={file.hunks}
                     mode={diffMode}
+                    {...(idx === 0 ? { dataTour: 'code-diff-stage' } : {})}
                     selectionActive={activeSelectionCardKey === cardKey}
                     onSelectionStart={() => setActiveSelectionCardKey(cardKey)}
                     onAskAboutHunk={handleAskAboutHunk}
@@ -425,6 +440,7 @@ export function CodeWalkthroughView({
                     hunks={hunkRef.hunks}
                     source={hunkRef.source}
                     mode={diffMode}
+                    {...(idx === 0 ? { dataTour: 'code-diff-stage' } : {})}
                     selectionActive={activeSelectionCardKey === cardKey}
                     onSelectionStart={() => setActiveSelectionCardKey(cardKey)}
                     onAskAboutHunk={handleAskAboutHunk}

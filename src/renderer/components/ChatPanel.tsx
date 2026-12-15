@@ -5,6 +5,7 @@ export interface ChatPanelProps {
   messages: ChatMessage[];
   disabled?: boolean;
   height?: number;
+  dataTour?: string;
   prefill?: { key: number; text: string } | null;
   onPrefillApplied?: (key: number) => void;
   onSendMessage: (text: string) => void | Promise<void>;
@@ -23,6 +24,7 @@ export function ChatPanel({
   messages,
   disabled = false,
   height,
+  dataTour,
   prefill,
   onPrefillApplied,
   onSendMessage,
@@ -108,6 +110,7 @@ export function ChatPanel({
     <section
       className="gb-chat"
       aria-label="Agent chat"
+      data-tour={dataTour}
       style={height !== undefined ? { height: `${height}px` } : undefined}
     >
       <div className="gb-chat-header">Agent Chat</div>

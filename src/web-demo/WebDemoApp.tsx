@@ -1,19 +1,45 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { App } from '../renderer/App.js';
 import { createWebDemoApi, type WebDemoApiOptions } from './create-web-demo-api.js';
 
 export interface WebDemoAppProps {
   demoOptions?: Omit<WebDemoApiOptions, 'getIframe'>;
+  autoStartTour?: boolean;
+}
+
+const TOUR_SEEN_STORAGE_KEY = 'glassbox_demo_tour_seen';
+
+function hasSeenDemoTour(): boolean {
+  try {
+    return (
+      typeof window !== 'undefined' &&
+      window.localStorage?.getItem(TOUR_SEEN_STORAGE_KEY) === '1'
+    );
+  } catch {
+    return false;
+  }
+}
+
+function markDemoTourSeen(): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage?.setItem(TOUR_SEEN_STORAGE_KEY, '1');
+    }
+  } catch {
+    // Ignore restricted storage errors.
+  }
 }
 
 /**
  * Zero-install browser demo wrapper mounting Glassbox with an embedded interactive
  * Acme Cloud Express Checkout iframe and simulated backend/WebSocket capture.
  */
-export function WebDemoApp({ demoOptions }: WebDemoAppProps) {
+export function WebDemoApp({ demoOptions, autoStartTour = true }: WebDemoAppProps) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const demoOptionsRef = useRef(demoOptions);
   demoOptionsRef.current = demoOptions;
+  const [tourOpen, setTourOpen] = useState(false);
+  const tourTriggeredRef = useRef(false);
 
   const api = useMemo(
     () =>
@@ -25,8 +51,34 @@ export function WebDemoApp({ demoOptions }: WebDemoAppProps) {
   );
 
   useEffect(() => {
-    void api.start();
-  }, [api]);
+    let mounted = true;
+    let settleTimer: ReturnType<typeof setTimeout> | undefined;
+
+    void api.start().then(() => {
+      if (!mounted || !autoStartTour || tourTriggeredRef.current || hasSeenDemoTour()) {
+        return;
+      }
+      settleTimer = setTimeout(() => {
+        if (!mounted || tourTriggeredRef.current) return;
+        tourTriggeredRef.current = true;
+        setTourOpen(true);
+      }, 400);
+    });
+
+    return () => {
+      mounted = false;
+      if (settleTimer !== undefined) {
+        clearTimeout(settleTimer);
+      }
+    };
+  }, [api, autoStartTour]);
+
+  const handleTourOpenChange = useCallback((nextOpen: boolean) => {
+    setTourOpen(nextOpen);
+    if (!nextOpen) {
+      markDemoTourSeen();
+    }
+  }, []);
 
   const liveViewport = (
     <iframe
@@ -47,6 +99,13 @@ export function WebDemoApp({ demoOptions }: WebDemoAppProps) {
           </span>
         </div>
         <div className="gb-demo-ribbon-links">
+          <button
+            type="button"
+            className="gb-demo-ribbon-tour-btn"
+            onClick={() => handleTourOpenChange(true)}
+          >
+            Guided Tour
+          </button>
           <a
             className="gb-demo-ribbon-link"
             href="https://github.com/Nispeon/glassbox"
@@ -58,7 +117,12 @@ export function WebDemoApp({ demoOptions }: WebDemoAppProps) {
         </div>
       </div>
       <div className="gb-demo-app-frame">
-        <App api={api} liveViewport={liveViewport} />
+        <App
+          api={api}
+          liveViewport={liveViewport}
+          tourOpen={tourOpen}
+          onTourOpenChange={handleTourOpenChange}
+        />
       </div>
     </div>
   );
