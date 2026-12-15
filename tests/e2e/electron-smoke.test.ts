@@ -132,6 +132,7 @@ describe('Electron E2E smoke test', () => {
         GLASSBOX_RUNTIME_DIR: runtimeDir,
         GLASSBOX_ALLOW_MULTI_INSTANCE: '1',
         GLASSBOX_PARTITION: `e2e-${Date.now()}`,
+        GLASSBOX_TELEGRAPH_MS: '0',
       },
     });
 

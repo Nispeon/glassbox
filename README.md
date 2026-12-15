@@ -175,7 +175,7 @@ GLASSBOX_TRUSTED_HOSTS="app.dev,*.staging.internal" npm start
 | Env var | Default | Purpose |
 | --- | --- | --- |
 | `GLASSBOX_TRUSTED_HOSTS` | *(empty)* | Extra comma-separated hostnames or `*.domain` wildcards to trust for local self-signed HTTPS certs |
-| `GLASSBOX_TELEGRAPH_MS` | `450` | Pre-action spotlight preview delay in milliseconds before clicks (`0` disables delay) |
+| `GLASSBOX_TELEGRAPH_MS` | `3000` | Pre-action spotlight preview delay in milliseconds before UI actions (`0` disables delay) |
 | `GLASSBOX_AWAIT_TIMEOUT_MS` | `45000` | Default `walkthrough_await_user` long-poll window |
 | `GLASSBOX_IDLE_PAUSE_MS` | `300000` | Inactivity timeout before auto-pausing an agent listener |
 

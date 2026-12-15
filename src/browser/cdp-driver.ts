@@ -851,7 +851,7 @@ export function createCdpBrowserDriver(
         try {
           await highlightObjectId(objectId, label);
           if (telegraphMs > 0) {
-            await sleep(Math.min(telegraphMs, 300));
+            await sleep(telegraphMs);
           }
           await callOnElement(
             objectId,
@@ -887,7 +887,7 @@ export function createCdpBrowserDriver(
         try {
           await highlightObjectId(objectId, label);
           if (telegraphMs > 0) {
-            await sleep(Math.min(telegraphMs, 300));
+            await sleep(telegraphMs);
           }
           const selected = await callOnElement<{ ok: boolean; error?: string }>(
             objectId,

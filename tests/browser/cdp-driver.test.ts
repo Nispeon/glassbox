@@ -679,6 +679,69 @@ describe('createCdpBrowserDriver', () => {
     expect(observed.rippleCount).toBe(1);
   });
 
+  it('holds the full telegraphMs spotlight before fill and select without capping at 300ms', async () => {
+    const telegraphedDriver = createCdpBrowserDriver(adaptPlaywrightCdp(cdp), {
+      resolveUrl: (u) => (u.startsWith('/') ? `${server.baseUrl}${u}` : u),
+      actionTimeoutMs: 5000,
+      telegraphMs: 360,
+    });
+
+    await telegraphedDriver.goto('/');
+
+    await page.evaluate(() => {
+      const email = document.getElementById('email-input')!;
+      const role = document.getElementById('role-select')!;
+      const win = window as unknown as {
+        __telegraphObserved?: { fillHadSpotlight?: boolean; selectHadSpotlight?: boolean };
+      };
+      win.__telegraphObserved = {};
+      email.addEventListener('input', () => {
+        win.__telegraphObserved!.fillHadSpotlight =
+          document.querySelectorAll('[data-glassbox-spotlight="true"]').length === 1;
+      });
+      role.addEventListener('change', () => {
+        win.__telegraphObserved!.selectHadSpotlight =
+          document.querySelectorAll('[data-glassbox-spotlight="true"]').length === 1;
+      });
+    });
+
+    const fillStart = Date.now();
+    await telegraphedDriver.performAction(
+      {
+        type: 'fill',
+        locator: { by: 'label', label: 'Email Address' },
+        value: 'grace@glassbox.dev',
+      },
+      { spotlightLabel: 'Enter email' },
+    );
+    const fillElapsed = Date.now() - fillStart;
+
+    const selectStart = Date.now();
+    await telegraphedDriver.performAction(
+      {
+        type: 'select',
+        locator: { by: 'label', label: 'Account Role' },
+        value: 'admin',
+      },
+      { spotlightLabel: 'Choose role' },
+    );
+    const selectElapsed = Date.now() - selectStart;
+
+    const observed = await page.evaluate(
+      () =>
+        (
+          window as unknown as {
+            __telegraphObserved?: { fillHadSpotlight?: boolean; selectHadSpotlight?: boolean };
+          }
+        ).__telegraphObserved,
+    );
+
+    expect(fillElapsed).toBeGreaterThanOrEqual(330);
+    expect(selectElapsed).toBeGreaterThanOrEqual(330);
+    expect(observed?.fillHadSpotlight).toBe(true);
+    expect(observed?.selectHadSpotlight).toBe(true);
+  });
+
   it('captures PNG screenshots and concise DOM snapshots', async () => {
     await driver.goto('/');
     await driver.performAction({
