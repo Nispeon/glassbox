@@ -254,8 +254,8 @@ describe('GitHub Pages Web Demo', () => {
         { name: /glassbox guided tour/i },
         { timeout: 3000 },
       );
-      expect(within(dialog).getByText('Run a live step')).toBeInTheDocument();
-      expect(within(dialog).getByText('GUIDED TOUR · STEP 1 OF 6')).toBeInTheDocument();
+      expect(within(dialog).getByText('Choose your language')).toBeInTheDocument();
+      expect(within(dialog).getByText('GUIDED TOUR · STEP 1 OF 7')).toBeInTheDocument();
 
       // Skipping saves the seen flag in localStorage
       await user.click(within(dialog).getByRole('button', { name: /skip tour/i }));
@@ -280,7 +280,7 @@ describe('GitHub Pages Web Demo', () => {
       expect(ribbon).not.toBeNull();
       await user.click(within(ribbon).getByRole('button', { name: /guided tour/i }));
       const reopened = await screen.findByRole('dialog', { name: /glassbox guided tour/i });
-      expect(within(reopened).getByText('GUIDED TOUR · STEP 1 OF 6')).toBeInTheDocument();
+      expect(within(reopened).getByText('GUIDED TOUR · STEP 1 OF 7')).toBeInTheDocument();
     } finally {
       if (originalDescriptor) {
         Object.defineProperty(window, 'localStorage', originalDescriptor);

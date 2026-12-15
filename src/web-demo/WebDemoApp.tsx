@@ -6,6 +6,7 @@ import { createWebDemoApi, type WebDemoApiOptions } from './create-web-demo-api.
 export interface WebDemoAppProps {
   demoOptions?: Omit<WebDemoApiOptions, 'getIframe'>;
   autoStartTour?: boolean;
+  tourAutoAdvanceDelayMs?: number;
 }
 
 const TOUR_SEEN_STORAGE_KEY = 'glassbox_demo_tour_seen';
@@ -35,7 +36,11 @@ function markDemoTourSeen(): void {
  * Zero-install browser demo wrapper mounting Glassbox with an embedded interactive
  * Acme Cloud Express Checkout iframe and simulated backend/WebSocket capture.
  */
-function WebDemoAppInner({ demoOptions, autoStartTour = true }: WebDemoAppProps) {
+function WebDemoAppInner({
+  demoOptions,
+  autoStartTour = true,
+  tourAutoAdvanceDelayMs,
+}: WebDemoAppProps) {
   const { t } = useI18n();
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const demoOptionsRef = useRef(demoOptions);
@@ -124,6 +129,7 @@ function WebDemoAppInner({ demoOptions, autoStartTour = true }: WebDemoAppProps)
           liveViewport={liveViewport}
           tourOpen={tourOpen}
           onTourOpenChange={handleTourOpenChange}
+          {...(tourAutoAdvanceDelayMs !== undefined ? { tourAutoAdvanceDelayMs } : {})}
         />
       </div>
     </div>

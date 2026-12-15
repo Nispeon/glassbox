@@ -16,6 +16,7 @@ export interface AppProps {
   liveViewport?: ReactNode;
   tourOpen?: boolean;
   onTourOpenChange?: (open: boolean) => void;
+  tourAutoAdvanceDelayMs?: number;
 }
 
 function appendChatMessage(
@@ -32,7 +33,13 @@ function appendChatMessage(
   };
 }
 
-function AppInner({ api, liveViewport, tourOpen, onTourOpenChange }: AppProps) {
+function AppInner({
+  api,
+  liveViewport,
+  tourOpen,
+  onTourOpenChange,
+  tourAutoAdvanceDelayMs = 1800,
+}: AppProps) {
   const { locale, setLocale, t } = useI18n();
   const resolvedApi = api ?? (typeof window !== 'undefined' ? window.glassbox : undefined);
   const [session, setSession] = useState<WalkthroughSessionState | null>(null);
@@ -44,11 +51,21 @@ function AppInner({ api, liveViewport, tourOpen, onTourOpenChange }: AppProps) {
   const [codeDrawerOpen, setCodeDrawerOpen] = useState(false);
   const [internalTourOpen, setInternalTourOpen] = useState(false);
   const [tourStepIndex, setTourStepIndex] = useState(0);
+  const [tourRunStepExecuted, setTourRunStepExecuted] = useState(false);
+  const [tourChatDualCutout, setTourChatDualCutout] = useState(false);
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const lastSessionIdRef = useRef<string | null>(null);
   const prevTourOpenRef = useRef(false);
   const tourRunStepBaselineRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const isTourOpen = tourOpen ?? internalTourOpen;
   const setTourOpen = useCallback(
@@ -71,10 +88,18 @@ function AppInner({ api, liveViewport, tourOpen, onTourOpenChange }: AppProps) {
     prevTourOpenRef.current = isTourOpen;
   }, [isTourOpen]);
 
-  const tourSteps = useMemo(
-    () => getGuidedTourSteps(Boolean(session?.codeWalkthrough), t.tour.steps),
-    [session?.codeWalkthrough, t.tour.steps],
-  );
+  const tourSteps = useMemo(() => {
+    const base = getGuidedTourSteps(Boolean(session?.codeWalkthrough), t.tour.steps);
+    if (!tourChatDualCutout) {
+      return base;
+    }
+    return base.map((step) =>
+      step.id === 'agent-chat'
+        ? { ...step, secondaryTargetSelector: '[data-tour="live-viewport"]' }
+        : step,
+    );
+  }, [session?.codeWalkthrough, t.tour.steps, tourChatDualCutout]);
+
   const activeTourStepIndex =
     tourSteps.length > 0 ? Math.min(Math.max(0, tourStepIndex), tourSteps.length - 1) : 0;
   const activeTourStep = isTourOpen ? tourSteps[activeTourStepIndex] : undefined;
@@ -85,6 +110,13 @@ function AppInner({ api, liveViewport, tourOpen, onTourOpenChange }: AppProps) {
   }, [isTourOpen, activeTourStep]);
 
   useEffect(() => {
+    if (!isTourOpen || activeTourStep?.id !== 'agent-chat') {
+      setTourChatDualCutout(false);
+    }
+  }, [isTourOpen, activeTourStep?.id]);
+
+  useEffect(() => {
+    setTourRunStepExecuted(false);
     if (isTourOpen && activeTourStep?.id === 'run-next-step') {
       tourRunStepBaselineRef.current = session?.currentStepIndex ?? null;
     } else {
@@ -97,47 +129,88 @@ function AppInner({ api, liveViewport, tourOpen, onTourOpenChange }: AppProps) {
   useEffect(() => {
     if (!isTourOpen || activeTourStep?.id !== 'run-next-step' || !session) return;
     const baseline = tourRunStepBaselineRef.current;
-    if (baseline !== null && session.currentStepIndex !== baseline) {
-      const timer = setTimeout(() => {
-        setTourStepIndex((prev) =>
-          prev === activeTourStepIndex ? Math.min(prev + 1, tourSteps.length - 1) : prev,
-        );
-      }, 350);
-      return () => clearTimeout(timer);
+    const activeStepState =
+      session.currentStepIndex >= 0 ? session.steps[session.currentStepIndex] : undefined;
+    if (
+      baseline !== null &&
+      session.currentStepIndex !== baseline &&
+      activeStepState?.status !== 'running'
+    ) {
+      setTourRunStepExecuted(true);
     }
-    return undefined;
+  }, [isTourOpen, activeTourStep?.id, session]);
+
+  useEffect(() => {
+    if (!isTourOpen || activeTourStep?.id !== 'run-next-step' || !tourRunStepExecuted) {
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      setTourStepIndex((prev) =>
+        prev === activeTourStepIndex ? Math.min(prev + 1, tourSteps.length - 1) : prev,
+      );
+    }, tourAutoAdvanceDelayMs);
+    return () => clearTimeout(timer);
   }, [
     isTourOpen,
     activeTourStep?.id,
     activeTourStepIndex,
     tourSteps.length,
-    session?.currentStepIndex,
-    session,
+    tourRunStepExecuted,
+    tourAutoAdvanceDelayMs,
   ]);
 
-  const applyIncomingSession = useCallback((nextState: WalkthroughSessionState | null) => {
-    setSession(nextState);
-    if (!nextState) {
-      lastSessionIdRef.current = null;
-      setViewMode('live');
-      setCodeDrawerOpen(false);
-      return;
+  const handleCodeDrawerOpenChange = useCallback(
+    (nextOpen: boolean) => {
+      setCodeDrawerOpen(nextOpen);
+      if (nextOpen && isTourOpen && activeTourStep?.id === 'code-diff-stage') {
+        setTourOpen(false);
+      }
+    },
+    [isTourOpen, activeTourStep?.id, setTourOpen],
+  );
+
+  useEffect(() => {
+    if (isTourOpen && activeTourStep?.id === 'code-diff-stage' && codeDrawerOpen) {
+      setTourOpen(false);
     }
+  }, [isTourOpen, activeTourStep?.id, codeDrawerOpen, setTourOpen]);
 
-    setUrlInput(nextState.liveUrl);
-    const isNewSession = lastSessionIdRef.current !== nextState.sessionId;
-    lastSessionIdRef.current = nextState.sessionId;
+  useEffect(() => {
+    if (isTourOpen && session?.agentState === 'ended') {
+      setTourOpen(false);
+    }
+  }, [isTourOpen, session?.agentState, setTourOpen]);
 
-    if (nextState.steps.length === 0 && nextState.codeWalkthrough) {
-      setViewMode('code');
-      if (isNewSession) {
+  const applyIncomingSession = useCallback(
+    (nextState: WalkthroughSessionState | null) => {
+      setSession(nextState);
+      if (!nextState) {
+        const hadSession = lastSessionIdRef.current !== null;
+        lastSessionIdRef.current = null;
+        setViewMode('live');
+        setCodeDrawerOpen(false);
+        if (hadSession && isTourOpen) {
+          setTourOpen(false);
+        }
+        return;
+      }
+
+      setUrlInput(nextState.liveUrl);
+      const isNewSession = lastSessionIdRef.current !== nextState.sessionId;
+      lastSessionIdRef.current = nextState.sessionId;
+
+      if (nextState.steps.length === 0 && nextState.codeWalkthrough) {
+        setViewMode('code');
+        if (isNewSession) {
+          setCodeDrawerOpen(false);
+        }
+      } else if (isNewSession) {
+        setViewMode('live');
         setCodeDrawerOpen(false);
       }
-    } else if (isNewSession) {
-      setViewMode('live');
-      setCodeDrawerOpen(false);
-    }
-  }, []);
+    },
+    [isTourOpen, setTourOpen],
+  );
 
   useEffect(() => {
     if (!resolvedApi) return;
@@ -303,6 +376,7 @@ function AppInner({ api, liveViewport, tourOpen, onTourOpenChange }: AppProps) {
             aria-label="Language"
             title={t.topBar.languageTitle}
             className="gb-lang-select"
+            data-tour="language-select"
             value={locale}
             onChange={(e) => {
               const next = e.target.value;
@@ -331,7 +405,7 @@ function AppInner({ api, liveViewport, tourOpen, onTourOpenChange }: AppProps) {
               type="button"
               className={`gb-btn gb-btn--sm ${codeDrawerOpen ? 'gb-btn--primary' : ''}`}
               aria-expanded={codeDrawerOpen}
-              onClick={() => setCodeDrawerOpen((prev) => !prev)}
+              onClick={() => handleCodeDrawerOpenChange(!codeDrawerOpen)}
             >
               {t.topBar.diagramAndChatButton}
             </button>
@@ -372,7 +446,7 @@ function AppInner({ api, liveViewport, tourOpen, onTourOpenChange }: AppProps) {
         <CodeWalkthroughView
           session={session}
           rightDrawerOpen={codeDrawerOpen}
-          onRightDrawerOpenChange={setCodeDrawerOpen}
+          onRightDrawerOpenChange={handleCodeDrawerOpenChange}
           diagramModalOpen={diagramModalOpen}
           onDiagramModalOpenChange={setDiagramModalOpen}
           tourOpen={isTourOpen}
@@ -399,6 +473,9 @@ function AppInner({ api, liveViewport, tourOpen, onTourOpenChange }: AppProps) {
               .then((msg) => setSession((prev) => appendChatMessage(prev, msg)));
           }}
           onJumpToLiveStep={(stepId) => {
+            if (isTourOpen) {
+              setTourOpen(false);
+            }
             const targetIndex = session.steps.findIndex((s) => s.spec.id === stepId);
             setViewMode('live');
             if (!resolvedApi || targetIndex === -1) return;
@@ -421,7 +498,11 @@ function AppInner({ api, liveViewport, tourOpen, onTourOpenChange }: AppProps) {
         className="gb-main"
         style={viewMode === 'code' && session ? { display: 'none' } : undefined}
       >
-        <section className="gb-left-pane" style={{ width: `${leftRatio}%` }}>
+        <section
+          className="gb-left-pane"
+          data-tour="left-pane"
+          style={{ width: `${leftRatio}%` }}
+        >
           {session ? (
             <TransportBar
               session={session}
@@ -439,15 +520,25 @@ function AppInner({ api, liveViewport, tourOpen, onTourOpenChange }: AppProps) {
               }}
               onRunNextStep={() => {
                 if (!resolvedApi) return;
-                void resolvedApi
-                  .runNextStep(session.sessionId)
-                  .then((next) => setSession(next));
+                const triggeredDuringTour = isTourOpen && activeTourStep?.id === 'run-next-step';
+                void resolvedApi.runNextStep(session.sessionId).then((next) => {
+                  if (!mountedRef.current) return;
+                  setSession(next);
+                  if (triggeredDuringTour) {
+                    setTourRunStepExecuted(true);
+                  }
+                });
               }}
               onReplayFromStart={() => {
                 if (!resolvedApi) return;
-                void resolvedApi
-                  .replayFromStart(session.sessionId)
-                  .then((next) => setSession(next));
+                const triggeredDuringTour = isTourOpen && activeTourStep?.id === 'run-next-step';
+                void resolvedApi.replayFromStart(session.sessionId).then((next) => {
+                  if (!mountedRef.current) return;
+                  setSession(next);
+                  if (triggeredDuringTour) {
+                    setTourRunStepExecuted(true);
+                  }
+                });
               }}
             />
           ) : null}
@@ -612,6 +703,9 @@ function AppInner({ api, liveViewport, tourOpen, onTourOpenChange }: AppProps) {
                 dataTour="agent-chat"
                 onSendMessage={(text) => {
                   if (!resolvedApi) return;
+                  if (isTourOpen && activeTourStep?.id === 'agent-chat') {
+                    setTourChatDualCutout(true);
+                  }
                   void resolvedApi
                     .postUserMessage(session.sessionId, text)
                     .then((msg) => setSession((prev) => appendChatMessage(prev, msg)));
@@ -628,13 +722,21 @@ function AppInner({ api, liveViewport, tourOpen, onTourOpenChange }: AppProps) {
       ) : null}
 
       <GuidedTourOverlay
-        open={isTourOpen && session !== null}
+        open={isTourOpen && session !== null && session.agentState !== 'ended' && !diagramModalOpen}
         steps={tourSteps}
         stepIndex={activeTourStepIndex}
         onStepIndexChange={setTourStepIndex}
         onClose={() => setTourOpen(false)}
+        statusHint={
+          activeTourStep?.id === 'run-next-step' && tourRunStepExecuted
+            ? t.tour.stepExecutedHint
+            : null
+        }
         onQuickAction={(message) => {
           if (!resolvedApi || !session || session.agentState === 'ended') return;
+          if (isTourOpen && activeTourStep?.id === 'agent-chat') {
+            setTourChatDualCutout(true);
+          }
           void resolvedApi
             .postUserMessage(session.sessionId, message)
             .then((msg) => setSession((prev) => appendChatMessage(prev, msg)));

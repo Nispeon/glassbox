@@ -6,6 +6,7 @@ export interface GuidedTourStep {
   title: string;
   description: string;
   targetSelector: string;
+  secondaryTargetSelector?: string;
   mode: 'live' | 'code';
   interactive?: boolean;
   openNetworkDrawer?: boolean;
@@ -16,6 +17,7 @@ export interface GuidedTourStep {
 interface GuidedTourStepDefinition {
   id: GuidedTourStepId;
   targetSelector: string;
+  secondaryTargetSelector?: string;
   mode: 'live' | 'code';
   interactive?: boolean;
   openNetworkDrawer?: boolean;
@@ -25,8 +27,14 @@ interface GuidedTourStepDefinition {
 
 const TOUR_STEP_DEFINITIONS: readonly GuidedTourStepDefinition[] = [
   {
+    id: 'language',
+    targetSelector: '[data-tour="language-select"]',
+    mode: 'live',
+    interactive: true,
+  },
+  {
     id: 'run-next-step',
-    targetSelector: '[data-tour="run-next-step"]',
+    targetSelector: '[data-tour="left-pane"]',
     mode: 'live',
     interactive: true,
   },

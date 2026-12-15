@@ -17,6 +17,7 @@ import type { GlassboxApi } from '../../src/renderer/ipc-types.js';
 import { WebDemoApp } from '../../src/web-demo/WebDemoApp.js';
 
 const TOUR_STEP_ORDER: readonly GuidedTourStepId[] = [
+  'language',
   'run-next-step',
   'flow-diagram',
   'network-drawer',
@@ -355,19 +356,19 @@ describe('Glassbox i18n language switcher (EN / FR / ES)', () => {
     ).toBeInTheDocument();
     expect(screen.getByText(es.chat.header)).toBeInTheDocument();
 
-    // Walk all 8 Guided Tour steps in Spanish, verifying live-switch to FR mid-tour too
+    // Walk all 7 Guided Tour steps in Spanish, verifying live-switch to FR mid-tour too
     await user.click(screen.getByRole('button', { name: es.topBar.guidedTourButton }));
     let dialog = await screen.findByRole('dialog', { name: es.tour.dialogAriaLabel });
     expect(within(dialog).getByRole('button', { name: es.tour.skipTourButton })).toBeInTheDocument();
 
-    // Live-switch from ES -> FR while tour is open on Step 1
-    fireEvent.change(langSelect, { target: { value: 'fr' } });
+    // Live-switch from ES -> FR while tour is open on Step 1 using the inline language pill
+    await user.click(within(dialog).getByRole('button', { name: fr.localeNames.fr }));
     dialog = await screen.findByRole('dialog', { name: fr.tour.dialogAriaLabel });
     expect(within(dialog).getByRole('button', { name: fr.tour.skipTourButton })).toBeInTheDocument();
 
     for (let i = 0; i < TOUR_STEP_ORDER.length; i += 1) {
       const stepId = TOUR_STEP_ORDER[i]!;
-      expect(within(dialog).getByText(fr.tour.stepKicker(i + 1, 6))).toBeInTheDocument();
+      expect(within(dialog).getByText(fr.tour.stepKicker(i + 1, 7))).toBeInTheDocument();
       expect(within(dialog).getByText(fr.tour.tryItBadge)).toBeInTheDocument();
       expect(within(dialog).getByText(fr.tour.steps[stepId].title)).toBeInTheDocument();
       expect(within(dialog).getByText(fr.tour.steps[stepId].description)).toBeInTheDocument();
@@ -388,14 +389,14 @@ describe('Glassbox i18n language switcher (EN / FR / ES)', () => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
 
-    // Re-open tour in Spanish and walk all 6 steps
+    // Re-open tour in Spanish and walk all 7 steps
     await user.selectOptions(langSelect, 'es');
     await user.click(screen.getByRole('button', { name: es.topBar.guidedTourButton }));
     dialog = await screen.findByRole('dialog', { name: es.tour.dialogAriaLabel });
 
     for (let i = 0; i < TOUR_STEP_ORDER.length; i += 1) {
       const stepId = TOUR_STEP_ORDER[i]!;
-      expect(within(dialog).getByText(es.tour.stepKicker(i + 1, 6))).toBeInTheDocument();
+      expect(within(dialog).getByText(es.tour.stepKicker(i + 1, 7))).toBeInTheDocument();
       expect(within(dialog).getByText(es.tour.tryItBadge)).toBeInTheDocument();
       expect(within(dialog).getByText(es.tour.steps[stepId].title)).toBeInTheDocument();
       expect(within(dialog).getByText(es.tour.steps[stepId].description)).toBeInTheDocument();

@@ -199,12 +199,19 @@ export const es: TranslationCatalog = {
     finishButton: 'Finalizar',
     nextButton: 'Siguiente',
     tryItBadge: 'Pruébalo',
+    languagePickerAriaLabel: 'Elegir idioma',
+    stepExecutedHint: '✓ ¡Paso ejecutado — observa el spotlight!',
     quickActionTestInvalidPromo: 'Probar: "test invalid promo"',
     steps: {
+      language: {
+        title: 'Elige tu idioma',
+        description:
+          'Cambia entre English, Français y Español en cualquier momento desde la barra superior.',
+      },
       'run-next-step': {
         title: 'Ejecuta un paso en vivo',
         description:
-          'Haz clic en Siguiente paso para ejecutar la acción y ver animarse el foco y el flujo.',
+          'Haz clic en Siguiente paso para ver la app actualizarse en vivo con los focos azul océano.',
       },
       'flow-diagram': {
         title: 'Explora el flujo backend animado',

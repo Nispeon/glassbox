@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
   CodeWalkthroughState,
   WalkthroughPlan,
@@ -21,6 +21,7 @@ function makeCodeWalkthrough(): CodeWalkthroughState {
           title: 'Mint HttpOnly session cookie',
           tag: 'key-change',
           summary: 'Issues a random UUID cookie on valid sign-in.',
+          linkedStepId: 'step-1',
           hunks: [{ file: 'server.mjs', startLine: 10, endLine: 14 }],
         },
         {
@@ -38,6 +39,7 @@ function makeCodeWalkthrough(): CodeWalkthroughState {
         title: 'Mint HttpOnly session cookie',
         tag: 'key-change',
         summary: 'Issues a random UUID cookie on valid sign-in.',
+        linkedStepId: 'step-1',
         hunks: [
           {
             file: 'server.mjs',
@@ -146,6 +148,7 @@ function makeSession(options: {
   prRef?: string;
   withCodeWalkthrough?: boolean;
   withScreenshot?: boolean;
+  currentStepIndex?: number;
 } = {}): WalkthroughSessionState {
   const plan = makePlan(options.prRef);
   return {
@@ -181,10 +184,10 @@ function makeSession(options: {
       },
       {
         spec: plan.steps[1]!,
-        status: 'pending',
+        status: options.currentStepIndex === 1 ? 'paused' : 'pending',
       },
     ],
-    currentStepIndex: 0,
+    currentStepIndex: options.currentStepIndex ?? 0,
     viewingSnapshotIndex: null,
     agentState: 'waiting',
     chat: [],
@@ -211,9 +214,31 @@ function createFakeApi(initialSession: WalkthroughSessionState): GlassboxApi {
       };
       return structuredClone(state);
     }),
-    runStep: vi.fn(async () => structuredClone(state)),
-    replayFromStart: vi.fn(async () => structuredClone(state)),
-    selectSnapshot: vi.fn(async () => structuredClone(state)),
+    runStep: vi.fn(async (_sid, index) => {
+      state = {
+        ...state,
+        currentStepIndex: index,
+      };
+      return structuredClone(state);
+    }),
+    replayFromStart: vi.fn(async () => {
+      state = {
+        ...state,
+        currentStepIndex: 0,
+        steps: state.steps.map((s, idx) => ({
+          ...s,
+          status: idx === 0 ? ('paused' as const) : ('pending' as const),
+        })),
+      };
+      return structuredClone(state);
+    }),
+    selectSnapshot: vi.fn(async (_sid, stepIndex) => {
+      state = {
+        ...state,
+        viewingSnapshotIndex: stepIndex,
+      };
+      return structuredClone(state);
+    }),
     returnToLive: vi.fn(async () => structuredClone(state)),
     selectCodeStop: vi.fn(async () => structuredClone(state)),
     toggleCodeStopReviewed: vi.fn(async () => structuredClone(state)),
@@ -234,7 +259,10 @@ function createFakeApi(initialSession: WalkthroughSessionState): GlassboxApi {
       text: 'Error',
       timestamp: 1_700_000_001_000,
     })),
-    endSession: vi.fn(async () => ({ ...state, agentState: 'ended' as const })),
+    endSession: vi.fn(async () => {
+      state = { ...state, agentState: 'ended' as const };
+      return structuredClone(state);
+    }),
     resetBrowserSession: vi.fn(async () => undefined),
     navigateBrowser: vi.fn(async () => undefined),
     setBrowserBounds: vi.fn(async () => undefined),
@@ -242,6 +270,12 @@ function createFakeApi(initialSession: WalkthroughSessionState): GlassboxApi {
 }
 
 describe('Guided Product Tour', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    window.localStorage?.clear?.();
+    document.documentElement.lang = 'en';
+  });
+
   it('shows the Guided Tour button only for demo/express-checkout sessions', async () => {
     const regularApi = createFakeApi(makeSession({ prRef: 'feat/checkout' }));
     const { unmount } = render(<App api={regularApi} />);
@@ -255,7 +289,7 @@ describe('Guided Product Tour', () => {
     expect(await screen.findByRole('button', { name: /guided tour/i })).toBeInTheDocument();
   });
 
-  it('walks through all 6 hands-on interactive steps: clickable cutout, Run next step auto-advance, quick action, Code tab auto-advance, and line selection', async () => {
+  it('walks through all 7 hands-on interactive steps: language pills, left-pane auto-advance, diagram modal pause/resume, dual-cutout chat, Code tab, and line ask auto-finish', async () => {
     const user = userEvent.setup();
     const api = createFakeApi(
       makeSession({
@@ -265,7 +299,7 @@ describe('Guided Product Tour', () => {
       }),
     );
 
-    render(<App api={api} />);
+    render(<App api={api} tourAutoAdvanceDelayMs={0} />);
 
     // Initially in Electron Live mode -> native WebContentsView visible
     await waitFor(() => {
@@ -277,11 +311,36 @@ describe('Guided Product Tour', () => {
     // Launch Guided Tour from topbar button
     await user.click(screen.getByRole('button', { name: /guided tour/i }));
 
-    const dialog = await screen.findByRole('dialog', { name: /glassbox guided tour/i });
-    expect(within(dialog).getByText('GUIDED TOUR · STEP 1 OF 6')).toBeInTheDocument();
+    let dialog = await screen.findByRole('dialog', { name: /glassbox guided tour/i });
+    expect(within(dialog).getByText('GUIDED TOUR · STEP 1 OF 7')).toBeInTheDocument();
     expect(within(dialog).getByText('Try it')).toBeInTheDocument();
-    expect(within(dialog).getByText('Run a live step')).toBeInTheDocument();
+    expect(within(dialog).getByText('Choose your language')).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: /^back$/i })).toBeDisabled();
+
+    // Language select has data-tour="language-select" & Step 1 renders EN/FR/ES pills
+    expect(screen.getByLabelText('Language')).toHaveAttribute('data-tour', 'language-select');
+    const enPill = within(dialog).getByRole('button', { name: 'English' });
+    const frPill = within(dialog).getByRole('button', { name: 'Français' });
+    const esPill = within(dialog).getByRole('button', { name: 'Español' });
+    expect(enPill).toHaveClass('gb-tour-lang-pill--active');
+    expect(enPill).toHaveAttribute('aria-pressed', 'true');
+
+    // Clicking Français switches the entire UI & tour live, then switch back to English
+    await user.click(frPill);
+    dialog = await screen.findByRole('dialog', { name: /visite guidée glassbox/i });
+    expect(within(dialog).getByText('Choisissez votre langue')).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Français' })).toHaveClass(
+      'gb-tour-lang-pill--active',
+    );
+    expect(screen.getByRole('tab', { name: 'Parcours en direct' })).toBeInTheDocument();
+
+    await user.click(esPill);
+    dialog = await screen.findByRole('dialog', { name: /visita guiada de glassbox/i });
+    expect(within(dialog).getByText('Elige tu idioma')).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole('button', { name: 'English' }));
+    dialog = await screen.findByRole('dialog', { name: /glassbox guided tour/i });
+    expect(within(dialog).getByText('Choose your language')).toBeInTheDocument();
 
     // Electron mode hides WebContentsView & renders screenshot preview inside viewport
     await waitFor(() => {
@@ -291,27 +350,48 @@ describe('Guided Product Tour', () => {
     });
     expect(screen.getByRole('img', { name: /load checkout preview/i })).toBeInTheDocument();
 
-    // Step 1 -> Click the REAL "Run next step" button inside the cutout -> runs step & auto-advances to Step 2
+    // Step 2: Run a live step -> spotlights [data-tour="left-pane"]
+    await user.click(within(dialog).getByRole('button', { name: /^next$/i }));
+    expect(within(dialog).getByText('GUIDED TOUR · STEP 2 OF 7')).toBeInTheDocument();
+    expect(within(dialog).getByText('Run a live step')).toBeInTheDocument();
+    expect(document.querySelector('[data-tour="left-pane"]')).not.toBeNull();
+
+    // Click REAL "Run next step" -> runs step & auto-advances to Step 3 (flow-diagram)
     await user.click(screen.getByRole('button', { name: /run next step/i }));
     expect(api.runNextStep).toHaveBeenCalledWith('sess-tour-1');
     await waitFor(() => {
-      expect(within(dialog).getByText('GUIDED TOUR · STEP 2 OF 6')).toBeInTheDocument();
+      expect(within(dialog).getByText('GUIDED TOUR · STEP 3 OF 7')).toBeInTheDocument();
     });
     expect(within(dialog).getByText('Explore the animated backend flow')).toBeInTheDocument();
 
-    // Step 3: Network drawer (via ArrowRight) -> automatically opens Backend & Network drawer
+    // Step 3: Expand diagram pauses the tour while modal is open; Escape closes ONLY modal & resumes on Step 3!
+    await user.click(screen.getByRole('button', { name: /expand diagram/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: /glassbox guided tour/i })).not.toBeInTheDocument();
+    });
+    expect(screen.getByRole('dialog', { name: /checkout architecture/i })).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: /checkout architecture/i })).not.toBeInTheDocument();
+    });
+    dialog = await screen.findByRole('dialog', { name: /glassbox guided tour/i });
+    expect(within(dialog).getByText('GUIDED TOUR · STEP 3 OF 7')).toBeInTheDocument();
+    expect(within(dialog).getByText('Explore the animated backend flow')).toBeInTheDocument();
+
+    // Step 4: Network drawer (via ArrowRight) -> automatically opens Backend & Network drawer
     const networkBtn = screen.getByRole('button', { name: /backend & network/i });
     expect(networkBtn).toHaveAttribute('aria-expanded', 'false');
     fireEvent.keyDown(window, { key: 'ArrowRight' });
-    expect(within(dialog).getByText('GUIDED TOUR · STEP 3 OF 6')).toBeInTheDocument();
+    expect(within(dialog).getByText('GUIDED TOUR · STEP 4 OF 7')).toBeInTheDocument();
     expect(within(dialog).getByText('Inspect captured HTTP & WebSockets')).toBeInTheDocument();
     await waitFor(() => {
       expect(networkBtn).toHaveAttribute('aria-expanded', 'true');
     });
 
-    // Step 4: Agent Chat -> 1-click quick action sends "test invalid promo" & typing ArrowRight/ArrowLeft in textarea does not move tour
+    // Step 5: Agent Chat -> 1-click quick action sends "test invalid promo" & typing ArrowRight/ArrowLeft in textarea does not move tour
     await user.click(within(dialog).getByRole('button', { name: /^next$/i }));
-    expect(within(dialog).getByText('GUIDED TOUR · STEP 4 OF 6')).toBeInTheDocument();
+    expect(within(dialog).getByText('GUIDED TOUR · STEP 5 OF 7')).toBeInTheDocument();
     expect(within(dialog).getByText('Chat live with the agent')).toBeInTheDocument();
 
     const quickActionBtn = within(dialog).getByRole('button', {
@@ -325,12 +405,12 @@ describe('Guided Product Tour', () => {
     chatInput.focus();
     fireEvent.keyDown(chatInput, { key: 'ArrowLeft' });
     fireEvent.keyDown(chatInput, { key: 'ArrowRight' });
-    expect(within(dialog).getByText('GUIDED TOUR · STEP 4 OF 6')).toBeInTheDocument();
+    expect(within(dialog).getByText('GUIDED TOUR · STEP 5 OF 7')).toBeInTheDocument();
     chatInput.blur();
 
-    // Step 5: Code Walkthrough tab -> still in Live mode, clicking REAL Code Walkthrough tab switches mode & auto-advances to Step 6
+    // Step 6: Code Walkthrough tab -> still in Live mode, clicking REAL Code Walkthrough tab switches mode & auto-advances to Step 7
     await user.click(within(dialog).getByRole('button', { name: /^next$/i }));
-    expect(within(dialog).getByText('GUIDED TOUR · STEP 5 OF 6')).toBeInTheDocument();
+    expect(within(dialog).getByText('GUIDED TOUR · STEP 6 OF 7')).toBeInTheDocument();
     expect(within(dialog).getByText('Switch to Code Walkthrough')).toBeInTheDocument();
     const liveTab = screen.getByRole('tab', { name: /live walkthrough/i });
     const codeTab = screen.getByRole('tab', { name: /code walkthrough/i });
@@ -339,32 +419,37 @@ describe('Guided Product Tour', () => {
     await user.click(codeTab);
     await waitFor(() => {
       expect(codeTab).toHaveAttribute('aria-selected', 'true');
-      expect(within(dialog).getByText('GUIDED TOUR · STEP 6 OF 6')).toBeInTheDocument();
+      expect(within(dialog).getByText('GUIDED TOUR · STEP 7 OF 7')).toBeInTheDocument();
     });
     expect(within(dialog).getByText('Select lines like GitHub')).toBeInTheDocument();
 
-    // Back from Step 6 -> returns to Step 5 in Live mode, ArrowRight advances back to Step 6 without triggering CodeWalkthroughView stop navigation
+    // Back from Step 7 -> returns to Step 6 in Live mode, ArrowRight advances back to Step 7 without triggering CodeWalkthroughView stop navigation
     await user.click(within(dialog).getByRole('button', { name: /^back$/i }));
-    expect(within(dialog).getByText('GUIDED TOUR · STEP 5 OF 6')).toBeInTheDocument();
+    expect(within(dialog).getByText('GUIDED TOUR · STEP 6 OF 7')).toBeInTheDocument();
     await waitFor(() => {
       expect(liveTab).toHaveAttribute('aria-selected', 'true');
     });
 
     fireEvent.keyDown(window, { key: 'ArrowRight' });
-    expect(within(dialog).getByText('GUIDED TOUR · STEP 6 OF 6')).toBeInTheDocument();
+    expect(within(dialog).getByText('GUIDED TOUR · STEP 7 OF 7')).toBeInTheDocument();
     expect(api.selectCodeStop).not.toHaveBeenCalled();
 
-    // Step 6: Clicking a real diff line number selects it live inside the cutout!
+    // Step 7: Clicking a real diff line number + Ask agent about L11 opens Diagram & Chat, auto-closes tour, and focuses pre-filled textarea!
     const line11Btn = await screen.findByRole('button', { name: 'Select line 11' });
     await user.click(line11Btn);
     expect(screen.getByRole('region', { name: /selected diff lines/i })).toBeInTheDocument();
 
-    // Finish closes the tour
-    const finishBtn = within(dialog).getByRole('button', { name: /^finish$/i });
-    await user.click(finishBtn);
+    await user.click(screen.getByRole('button', { name: /ask agent about l11/i }));
     await waitFor(() => {
       expect(screen.queryByRole('dialog', { name: /glassbox guided tour/i })).not.toBeInTheDocument();
     });
+
+    const cwChatInput = (await screen.findByRole('textbox', {
+      name: /message agent/i,
+    })) as HTMLTextAreaElement;
+    expect(cwChatInput.value).toContain('Regarding server.mjs:L11:');
+    expect(document.activeElement).toBe(cwChatInput);
+    expect(cwChatInput.selectionStart).toBe(cwChatInput.value.length);
 
     // Switching back to Live restores WebContentsView
     await user.click(screen.getByRole('tab', { name: /live walkthrough/i }));
@@ -375,7 +460,147 @@ describe('Guided Product Tour', () => {
     });
   });
 
-  it('supports all 4 tour dismissal methods (header close ×, Skip tour, Escape, outside click-shield) and restores WebContentsView', async () => {
+  it('shows the live executed hint on Step 2 before advancing and supports Replay from Step 1 when already at the last step', async () => {
+    const user = userEvent.setup();
+    const api = createFakeApi(
+      makeSession({
+        prRef: 'demo/express-checkout',
+        withCodeWalkthrough: true,
+        currentStepIndex: 1,
+      }),
+    );
+
+    render(<App api={api} tourAutoAdvanceDelayMs={180} />);
+    await user.click(await screen.findByRole('button', { name: /guided tour/i }));
+    const dialog = await screen.findByRole('dialog', { name: /glassbox guided tour/i });
+
+    await user.click(within(dialog).getByRole('button', { name: /^next$/i }));
+    expect(within(dialog).getByText('GUIDED TOUR · STEP 2 OF 7')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /run next step/i })).toBeDisabled();
+
+    const replayBtn = screen.getByRole('button', { name: /replay from step 1/i });
+    expect(replayBtn).toBeEnabled();
+    await user.click(replayBtn);
+
+    expect(api.replayFromStart).toHaveBeenCalledWith('sess-tour-1');
+    expect(
+      await within(dialog).findByText('✓ Step executed — watch the spotlight!'),
+    ).toBeInTheDocument();
+
+    await waitFor(
+      () => {
+        expect(within(dialog).getByText('GUIDED TOUR · STEP 3 OF 7')).toBeInTheDocument();
+      },
+      { timeout: 1500 },
+    );
+  });
+
+  it('activates the secondary live-viewport cutout on Step 5 after quick action and positions popover above chat without overlapping viewport', async () => {
+    const user = userEvent.setup();
+    const prevInnerWidth = window.innerWidth;
+    const prevInnerHeight = window.innerHeight;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 760 });
+    try {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      const tourId = this.getAttribute('data-tour');
+      if (tourId === 'agent-chat') {
+        return {
+          left: 836,
+          top: 510,
+          right: 1278,
+          bottom: 758,
+          width: 442,
+          height: 248,
+          x: 836,
+          y: 510,
+          toJSON: () => ({}),
+        } as DOMRect;
+      }
+      if (tourId === 'live-viewport') {
+        return {
+          left: 0,
+          top: 84,
+          right: 831,
+          bottom: 760,
+          width: 831,
+          height: 676,
+          x: 0,
+          y: 84,
+          toJSON: () => ({}),
+        } as DOMRect;
+      }
+      if (tourId === 'language-select') {
+        return {
+          left: 980,
+          top: 8,
+          right: 1036,
+          bottom: 34,
+          width: 56,
+          height: 26,
+          x: 980,
+          y: 8,
+          toJSON: () => ({}),
+        } as DOMRect;
+      }
+      return {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+        width: 0,
+        height: 0,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      } as DOMRect;
+    });
+
+    const api = createFakeApi(
+      makeSession({
+        prRef: 'demo/express-checkout',
+        withCodeWalkthrough: true,
+      }),
+    );
+
+    render(<App api={api} />);
+    await user.click(await screen.findByRole('button', { name: /guided tour/i }));
+    const dialog = await screen.findByRole('dialog', { name: /glassbox guided tour/i });
+
+    // Jump straight to Step 5 (agent-chat)
+    await user.click(
+      within(dialog).getByRole('button', { name: /go to step 5: chat live with the agent/i }),
+    );
+    expect(within(dialog).getByText('GUIDED TOUR · STEP 5 OF 7')).toBeInTheDocument();
+
+    // Initially 1 cutout around agent-chat, popover parked to the left
+    await waitFor(() => {
+      expect(dialog.querySelectorAll('.gb-tour-cutout')).toHaveLength(1);
+    });
+    const popover = dialog.querySelector('.gb-tour-popover') as HTMLElement;
+    expect(popover).toHaveAttribute('data-placement', 'left');
+
+    // Click quick action -> dual cutout activates (agent-chat + live-viewport), popover moves to top above chat!
+    await user.click(within(dialog).getByRole('button', { name: /try: "test invalid promo"/i }));
+    await waitFor(() => {
+      expect(dialog.querySelectorAll('.gb-tour-cutout')).toHaveLength(2);
+    });
+    expect(popover).toHaveAttribute('data-placement', 'top');
+
+    const backdrop = screen.getByTestId('guided-tour-backdrop');
+    expect(backdrop).toHaveAttribute('fill-rule', 'evenodd');
+    const pathD = backdrop.getAttribute('d') ?? '';
+    // Outer subpath + 2 cutout subpaths = 3 Z commands
+    expect(pathD.match(/Z/g)).toHaveLength(3);
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: prevInnerWidth });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: prevInnerHeight });
+    }
+  });
+
+  it('supports all 4 tour dismissal methods (header close ×, Skip tour, Escape, SVG evenodd backdrop click) and restores WebContentsView', async () => {
     const user = userEvent.setup();
     const api = createFakeApi(
       makeSession({
@@ -412,12 +637,49 @@ describe('Guided Product Tour', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: /glassbox guided tour/i })).not.toBeInTheDocument();
 
-    // 4. Clicking outside the cutout on a dark click-shield
+    // 4. Clicking outside the cutout on the SVG evenodd backdrop path
     dialog = await openTour();
-    const shield = dialog.querySelector('.gb-tour-shield');
-    expect(shield).not.toBeNull();
-    fireEvent.click(shield!);
+    const backdrop = within(dialog).getByTestId('guided-tour-backdrop');
+    expect(backdrop).toHaveAttribute('fill-rule', 'evenodd');
+    fireEvent.click(backdrop);
     expect(screen.queryByRole('dialog', { name: /glassbox guided tour/i })).not.toBeInTheDocument();
+  });
+
+  it('auto-closes the tour if the session ends or user clicks Jump to Live Step in Code mode', async () => {
+    const user = userEvent.setup();
+    const api = createFakeApi(
+      makeSession({
+        prRef: 'demo/express-checkout',
+        withCodeWalkthrough: true,
+      }),
+    );
+
+    render(<App api={api} />);
+    await user.click(await screen.findByRole('button', { name: /guided tour/i }));
+    let dialog = await screen.findByRole('dialog', { name: /glassbox guided tour/i });
+
+    // Jump to Step 7 (Code diff stage) and click Jump to Live Step -> closes tour & lands in Live mode
+    await user.click(
+      within(dialog).getByRole('button', { name: /go to step 7: select lines like github/i }),
+    );
+    expect(within(dialog).getByText('GUIDED TOUR · STEP 7 OF 7')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /jump to live step/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: /glassbox guided tour/i })).not.toBeInTheDocument();
+    });
+    expect(screen.getByRole('tab', { name: /live walkthrough/i })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+
+    // Re-open tour and click End walkthrough -> session ends and tour auto-closes
+    await user.click(screen.getByRole('button', { name: /guided tour/i }));
+    dialog = await screen.findByRole('dialog', { name: /glassbox guided tour/i });
+    expect(dialog).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /end walkthrough/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: /glassbox guided tour/i })).not.toBeInTheDocument();
+    });
   });
 
   it('filters out Code Walkthrough steps when the active session has no codeWalkthrough', async () => {
@@ -433,13 +695,13 @@ describe('Guided Product Tour', () => {
     await user.click(await screen.findByRole('button', { name: /guided tour/i }));
 
     const dialog = await screen.findByRole('dialog', { name: /glassbox guided tour/i });
-    expect(within(dialog).getByText('GUIDED TOUR · STEP 1 OF 4')).toBeInTheDocument();
+    expect(within(dialog).getByText('GUIDED TOUR · STEP 1 OF 5')).toBeInTheDocument();
 
-    // Step through to step 4 -> Finish button appears on step 4 and ArrowRight closes
-    for (let i = 0; i < 3; i += 1) {
+    // Step through to step 5 -> Finish button appears on step 5 and ArrowRight closes
+    for (let i = 0; i < 4; i += 1) {
       await user.click(within(dialog).getByRole('button', { name: /^next$/i }));
     }
-    expect(within(dialog).getByText('GUIDED TOUR · STEP 4 OF 4')).toBeInTheDocument();
+    expect(within(dialog).getByText('GUIDED TOUR · STEP 5 OF 5')).toBeInTheDocument();
     expect(within(dialog).getByText('Chat live with the agent')).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: /^finish$/i })).toBeInTheDocument();
 

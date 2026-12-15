@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useI18n } from '../i18n/context.js';
+import { SUPPORTED_LOCALES } from '../i18n/types.js';
 import type { GuidedTourStep } from './demo-tour-steps.js';
 
 export interface GuidedTourOverlayProps {
@@ -9,6 +10,7 @@ export interface GuidedTourOverlayProps {
   onStepIndexChange: (index: number) => void;
   onClose: () => void;
   onQuickAction?: (message: string) => void;
+  statusHint?: string | null;
 }
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -32,13 +34,20 @@ interface CutoutRect {
   bottom: number;
 }
 
+interface MeasuredCutout {
+  cutout: CutoutRect;
+  raw: { left: number; top: number; right: number; bottom: number };
+}
+
 interface PopoverPosition {
   left: number;
   top: number;
-  placement: 'right' | 'left' | 'bottom' | 'top' | 'center-bottom';
+  placement: 'right' | 'left' | 'bottom' | 'top' | 'bottom-right' | 'center-bottom';
 }
 
 const CUTOUT_PADDING = 8;
+const CUTOUT_RADIUS = 10;
+const CUTOUT_MIN_GAP = 2;
 const VIEWPORT_EDGE_PAD = 4;
 const POPOVER_MARGIN = 12;
 const POPOVER_GAP = 14;
@@ -55,7 +64,7 @@ function getViewportSize(): { width: number; height: number } {
   };
 }
 
-function measureTargetCutout(selector: string): CutoutRect | null {
+function measureTargetCutout(selector: string): MeasuredCutout | null {
   if (typeof document === 'undefined') return null;
   const el = document.querySelector(selector);
   if (!el) return null;
@@ -114,11 +123,119 @@ function measureTargetCutout(selector: string): CutoutRect | null {
     return null;
   }
 
-  return { left, top, width, height, right, bottom };
+  return {
+    cutout: { left, top, width, height, right, bottom },
+    raw: {
+      left: visibleLeft,
+      top: visibleTop,
+      right: visibleRight,
+      bottom: visibleBottom,
+    },
+  };
+}
+
+function rectsOverlap(a: CutoutRect, b: CutoutRect): boolean {
+  return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+}
+
+function measureStepCutouts(step: GuidedTourStep): CutoutRect[] {
+  const primary = measureTargetCutout(step.targetSelector);
+  const secondary = step.secondaryTargetSelector
+    ? measureTargetCutout(step.secondaryTargetSelector)
+    : null;
+
+  if (!primary && !secondary) return [];
+  if (primary && !secondary) return [primary.cutout];
+  if (!primary && secondary) return [secondary.cutout];
+  if (!primary || !secondary) return [];
+
+  const a: CutoutRect = { ...primary.cutout };
+  const b: CutoutRect = { ...secondary.cutout };
+
+  // Keep cutouts disjoint so SVG fillRule="evenodd" never inverts an overlapping sliver.
+  if (rectsOverlap(a, b)) {
+    if (primary.raw.right <= secondary.raw.left) {
+      const mid = Math.round((primary.raw.right + secondary.raw.left) / 2);
+      a.right = Math.min(a.right, mid - Math.ceil(CUTOUT_MIN_GAP / 2));
+      b.left = Math.max(b.left, mid + Math.ceil(CUTOUT_MIN_GAP / 2));
+    } else if (secondary.raw.right <= primary.raw.left) {
+      const mid = Math.round((secondary.raw.right + primary.raw.left) / 2);
+      b.right = Math.min(b.right, mid - Math.ceil(CUTOUT_MIN_GAP / 2));
+      a.left = Math.max(a.left, mid + Math.ceil(CUTOUT_MIN_GAP / 2));
+    } else if (primary.raw.bottom <= secondary.raw.top) {
+      const mid = Math.round((primary.raw.bottom + secondary.raw.top) / 2);
+      a.bottom = Math.min(a.bottom, mid - Math.ceil(CUTOUT_MIN_GAP / 2));
+      b.top = Math.max(b.top, mid + Math.ceil(CUTOUT_MIN_GAP / 2));
+    } else if (secondary.raw.bottom <= primary.raw.top) {
+      const mid = Math.round((secondary.raw.bottom + primary.raw.top) / 2);
+      b.bottom = Math.min(b.bottom, mid - Math.ceil(CUTOUT_MIN_GAP / 2));
+      a.top = Math.max(a.top, mid + Math.ceil(CUTOUT_MIN_GAP / 2));
+    }
+
+    a.width = Math.max(0, a.right - a.left);
+    a.height = Math.max(0, a.bottom - a.top);
+    b.width = Math.max(0, b.right - b.left);
+    b.height = Math.max(0, b.bottom - b.top);
+  }
+
+  const results: CutoutRect[] = [];
+  if (a.width > 0 && a.height > 0) results.push(a);
+  if (b.width > 0 && b.height > 0 && !rectsOverlap(a, b)) results.push(b);
+  return results;
+}
+
+function roundedRectSubpath(rect: CutoutRect, radius = CUTOUT_RADIUS): string {
+  const r = Math.max(0, Math.min(radius, rect.width / 2, rect.height / 2));
+  const x = rect.left;
+  const y = rect.top;
+  const w = rect.width;
+  const h = rect.height;
+
+  if (r === 0) {
+    return `M ${x} ${y} H ${x + w} V ${y + h} H ${x} Z`;
+  }
+
+  return [
+    `M ${x + r} ${y}`,
+    `H ${x + w - r}`,
+    `A ${r} ${r} 0 0 1 ${x + w} ${y + r}`,
+    `V ${y + h - r}`,
+    `A ${r} ${r} 0 0 1 ${x + w - r} ${y + h}`,
+    `H ${x + r}`,
+    `A ${r} ${r} 0 0 1 ${x} ${y + h - r}`,
+    `V ${y + r}`,
+    `A ${r} ${r} 0 0 1 ${x + r} ${y}`,
+    'Z',
+  ].join(' ');
+}
+
+function buildEvenOddBackdropPath(
+  viewportWidth: number,
+  viewportHeight: number,
+  cutouts: CutoutRect[],
+): string {
+  const outer = `M 0 0 H ${viewportWidth} V ${viewportHeight} H 0 Z`;
+  if (cutouts.length === 0) {
+    return outer;
+  }
+  return [outer, ...cutouts.map((rect) => roundedRectSubpath(rect))].join(' ');
+}
+
+function computeOverlapArea(
+  rect: { left: number; top: number; right: number; bottom: number },
+  cutouts: CutoutRect[],
+): number {
+  let area = 0;
+  for (const cutout of cutouts) {
+    const ix = Math.max(0, Math.min(rect.right, cutout.right) - Math.max(rect.left, cutout.left));
+    const iy = Math.max(0, Math.min(rect.bottom, cutout.bottom) - Math.max(rect.top, cutout.top));
+    area += ix * iy;
+  }
+  return area;
 }
 
 function computePopoverPosition(
-  cutout: CutoutRect | null,
+  cutouts: CutoutRect[],
   popoverWidth: number,
   popoverHeight: number,
 ): PopoverPosition {
@@ -129,7 +246,8 @@ function computePopoverPosition(
   const clampLeft = (val: number) => Math.max(POPOVER_MARGIN, Math.min(maxLeft, Math.round(val)));
   const clampTop = (val: number) => Math.max(POPOVER_MARGIN, Math.min(maxTop, Math.round(val)));
 
-  if (!cutout) {
+  const primary = cutouts[0];
+  if (!primary) {
     return {
       left: clampLeft((viewport.width - popoverWidth) / 2),
       top: clampTop(viewport.height - POPOVER_MARGIN - popoverHeight - 24),
@@ -137,63 +255,101 @@ function computePopoverPosition(
     };
   }
 
-  const spaceRight = viewport.width - POPOVER_MARGIN - (cutout.right + POPOVER_GAP);
-  const spaceLeft = cutout.left - POPOVER_GAP - POPOVER_MARGIN;
-  const spaceBottom = viewport.height - POPOVER_MARGIN - (cutout.bottom + POPOVER_GAP);
-  const spaceTop = cutout.top - POPOVER_GAP - POPOVER_MARGIN;
+  const spaceRight = viewport.width - POPOVER_MARGIN - (primary.right + POPOVER_GAP);
+  const spaceLeft = primary.left - POPOVER_GAP - POPOVER_MARGIN;
+  const spaceBottom = viewport.height - POPOVER_MARGIN - (primary.bottom + POPOVER_GAP);
+  const spaceTop = primary.top - POPOVER_GAP - POPOVER_MARGIN;
+
+  const centeredAlongX = clampLeft(primary.left + (primary.width - popoverWidth) / 2);
+  const rightAlignedAlongX = clampLeft(primary.right - popoverWidth);
+  const leftAlignedAlongX = clampLeft(primary.left);
+  const centeredAlongY = clampTop(primary.top + (primary.height - popoverHeight) / 2);
+
+  const pickBestHorizontalX = (topVal: number): number => {
+    const options = [centeredAlongX, rightAlignedAlongX, leftAlignedAlongX];
+    let bestX = centeredAlongX;
+    let bestOverlap = Infinity;
+    for (const x of options) {
+      const overlap = computeOverlapArea(
+        { left: x, top: topVal, right: x + popoverWidth, bottom: topVal + popoverHeight },
+        cutouts,
+      );
+      if (overlap < bestOverlap) {
+        bestOverlap = overlap;
+        bestX = x;
+      }
+    }
+    return bestX;
+  };
+
+  const bottomTop = clampTop(primary.bottom + POPOVER_GAP);
+  const topTop = clampTop(primary.top - POPOVER_GAP - popoverHeight);
 
   const candidates: Array<{
     side: 'right' | 'left' | 'bottom' | 'top';
     fits: boolean;
     surplus: number;
+    left: number;
+    top: number;
+    overlapArea: number;
   }> = [
-    { side: 'right', fits: spaceRight >= popoverWidth, surplus: spaceRight - popoverWidth },
-    { side: 'left', fits: spaceLeft >= popoverWidth, surplus: spaceLeft - popoverWidth },
-    { side: 'bottom', fits: spaceBottom >= popoverHeight, surplus: spaceBottom - popoverHeight },
-    { side: 'top', fits: spaceTop >= popoverHeight, surplus: spaceTop - popoverHeight },
-  ];
+    {
+      side: 'right' as const,
+      fits: spaceRight >= popoverWidth,
+      surplus: spaceRight - popoverWidth,
+      left: clampLeft(primary.right + POPOVER_GAP),
+      top: centeredAlongY,
+    },
+    {
+      side: 'left' as const,
+      fits: spaceLeft >= popoverWidth,
+      surplus: spaceLeft - popoverWidth,
+      left: clampLeft(primary.left - POPOVER_GAP - popoverWidth),
+      top: centeredAlongY,
+    },
+    {
+      side: 'bottom' as const,
+      fits: spaceBottom >= popoverHeight,
+      surplus: spaceBottom - popoverHeight,
+      left: pickBestHorizontalX(bottomTop),
+      top: bottomTop,
+    },
+    {
+      side: 'top' as const,
+      fits: spaceTop >= popoverHeight,
+      surplus: spaceTop - popoverHeight,
+      left: pickBestHorizontalX(topTop),
+      top: topTop,
+    },
+  ].map((candidate) => ({
+    ...candidate,
+    overlapArea: computeOverlapArea(
+      {
+        left: candidate.left,
+        top: candidate.top,
+        right: candidate.left + popoverWidth,
+        bottom: candidate.top + popoverHeight,
+      },
+      cutouts,
+    ),
+  }));
 
-  const fitting = candidates.filter((c) => c.fits);
-  if (fitting.length === 0) {
+  const clearFitting = candidates.filter((c) => c.fits && c.overlapArea === 0);
+  if (clearFitting.length > 0) {
+    clearFitting.sort((a, b) => b.surplus - a.surplus);
+    const best = clearFitting[0]!;
     return {
-      left: clampLeft((viewport.width - popoverWidth) / 2),
-      top: clampTop(viewport.height - POPOVER_MARGIN - popoverHeight),
-      placement: 'center-bottom',
+      left: best.left,
+      top: best.top,
+      placement: best.side,
     };
   }
 
-  fitting.sort((a, b) => b.surplus - a.surplus);
-  const best = fitting[0]!.side;
-
-  const centeredAlongX = clampLeft(cutout.left + (cutout.width - popoverWidth) / 2);
-  const centeredAlongY = clampTop(cutout.top + (cutout.height - popoverHeight) / 2);
-
-  switch (best) {
-    case 'right':
-      return {
-        left: clampLeft(cutout.right + POPOVER_GAP),
-        top: centeredAlongY,
-        placement: 'right',
-      };
-    case 'left':
-      return {
-        left: clampLeft(cutout.left - POPOVER_GAP - popoverWidth),
-        top: centeredAlongY,
-        placement: 'left',
-      };
-    case 'bottom':
-      return {
-        left: centeredAlongX,
-        top: clampTop(cutout.bottom + POPOVER_GAP),
-        placement: 'bottom',
-      };
-    case 'top':
-      return {
-        left: centeredAlongX,
-        top: clampTop(cutout.top - POPOVER_GAP - popoverHeight),
-        placement: 'top',
-      };
-  }
+  return {
+    left: clampLeft(viewport.width - POPOVER_MARGIN - popoverWidth),
+    top: clampTop(viewport.height - POPOVER_MARGIN - popoverHeight),
+    placement: 'bottom-right',
+  };
 }
 
 export function GuidedTourOverlay({
@@ -203,16 +359,19 @@ export function GuidedTourOverlay({
   onStepIndexChange,
   onClose,
   onQuickAction,
+  statusHint,
 }: GuidedTourOverlayProps) {
-  const { t } = useI18n();
-  const maskId = useId();
+  const { locale, setLocale, t } = useI18n();
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const scrolledStepRef = useRef<string | null>(null);
 
   const safeIndex = steps.length > 0 ? Math.min(Math.max(0, stepIndex), steps.length - 1) : 0;
   const activeStep = open && steps.length > 0 ? steps[safeIndex] : undefined;
 
-  const [cutout, setCutout] = useState<CutoutRect | null>(null);
+  const [cutouts, setCutouts] = useState<CutoutRect[]>([]);
+  const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>(() =>
+    getViewportSize(),
+  );
   const [popoverSize, setPopoverSize] = useState<{ width: number; height: number }>({
     width: POPOVER_MAX_WIDTH,
     height: DEFAULT_POPOVER_HEIGHT,
@@ -221,11 +380,12 @@ export function GuidedTourOverlay({
   const measureAndSync = useCallback(
     (allowScrollIntoView: boolean) => {
       if (!open || !activeStep) {
-        setCutout(null);
+        setCutouts([]);
         return;
       }
 
-      const el = typeof document !== 'undefined' ? document.querySelector(activeStep.targetSelector) : null;
+      const el =
+        typeof document !== 'undefined' ? document.querySelector(activeStep.targetSelector) : null;
       if (el && allowScrollIntoView && scrolledStepRef.current !== activeStep.id) {
         scrolledStepRef.current = activeStep.id;
         if (typeof el.scrollIntoView === 'function') {
@@ -233,11 +393,14 @@ export function GuidedTourOverlay({
         }
       }
 
-      setCutout(measureTargetCutout(activeStep.targetSelector));
+      const viewport = getViewportSize();
+      setViewportSize((prev) =>
+        prev.width === viewport.width && prev.height === viewport.height ? prev : viewport,
+      );
+      setCutouts(measureStepCutouts(activeStep));
 
       const card = popoverRef.current;
       if (card) {
-        const viewport = getViewportSize();
         const width = Math.min(
           POPOVER_MAX_WIDTH,
           Math.max(220, viewport.width - POPOVER_MARGIN * 2),
@@ -260,7 +423,7 @@ export function GuidedTourOverlay({
 
   useLayoutEffect(() => {
     if (!open || !activeStep) {
-      setCutout(null);
+      setCutouts([]);
       return;
     }
 
@@ -292,6 +455,12 @@ export function GuidedTourOverlay({
       const targetEl = document.querySelector(activeStep.targetSelector);
       if (targetEl) {
         observer.observe(targetEl);
+      }
+      if (activeStep.secondaryTargetSelector) {
+        const secondaryEl = document.querySelector(activeStep.secondaryTargetSelector);
+        if (secondaryEl) {
+          observer.observe(secondaryEl);
+        }
       }
       if (document.body) {
         observer.observe(document.body);
@@ -356,12 +525,16 @@ export function GuidedTourOverlay({
 
   const isFirstStep = safeIndex === 0;
   const isLastStep = safeIndex === steps.length - 1;
-  const viewport = getViewportSize();
   const effectiveWidth = Math.min(
     POPOVER_MAX_WIDTH,
-    Math.max(220, viewport.width - POPOVER_MARGIN * 2),
+    Math.max(220, viewportSize.width - POPOVER_MARGIN * 2),
   );
-  const popoverPos = computePopoverPosition(cutout, effectiveWidth, popoverSize.height);
+  const popoverPos = computePopoverPosition(cutouts, effectiveWidth, popoverSize.height);
+  const backdropPath = buildEvenOddBackdropPath(
+    viewportSize.width,
+    viewportSize.height,
+    cutouts,
+  );
 
   return (
     <div
@@ -373,99 +546,36 @@ export function GuidedTourOverlay({
     >
       <svg
         className="gb-tour-backdrop"
-        width="100%"
-        height="100%"
+        width={viewportSize.width}
+        height={viewportSize.height}
+        viewBox={`0 0 ${viewportSize.width} ${viewportSize.height}`}
+        preserveAspectRatio="none"
         aria-hidden="true"
+        style={{ pointerEvents: 'none' }}
       >
-        <defs>
-          <mask id={maskId}>
-            <rect x="0" y="0" width="100%" height="100%" fill="white" />
-            {cutout ? (
-              <rect
-                x={cutout.left}
-                y={cutout.top}
-                width={cutout.width}
-                height={cutout.height}
-                rx={10}
-                ry={10}
-                fill="black"
-              />
-            ) : null}
-          </mask>
-        </defs>
-        <rect
-          x="0"
-          y="0"
-          width="100%"
-          height="100%"
+        <path
+          data-testid="guided-tour-backdrop"
+          d={backdropPath}
           fill="rgba(3, 9, 15, 0.74)"
-          mask={`url(#${maskId})`}
+          fillRule="evenodd"
+          style={{ pointerEvents: 'fill', cursor: 'pointer' }}
+          onClick={onClose}
         />
       </svg>
 
-      {cutout ? (
-        <>
-          <div
-            className="gb-tour-shield"
-            data-tour-shield="top"
-            aria-hidden="true"
-            style={{ left: 0, top: 0, right: 0, height: `${cutout.top}px` }}
-            onClick={onClose}
-          />
-          <div
-            className="gb-tour-shield"
-            data-tour-shield="bottom"
-            aria-hidden="true"
-            style={{ left: 0, top: `${cutout.bottom}px`, right: 0, bottom: 0 }}
-            onClick={onClose}
-          />
-          <div
-            className="gb-tour-shield"
-            data-tour-shield="left"
-            aria-hidden="true"
-            style={{
-              left: 0,
-              top: `${cutout.top}px`,
-              width: `${cutout.left}px`,
-              height: `${cutout.height}px`,
-            }}
-            onClick={onClose}
-          />
-          <div
-            className="gb-tour-shield"
-            data-tour-shield="right"
-            aria-hidden="true"
-            style={{
-              left: `${cutout.right}px`,
-              top: `${cutout.top}px`,
-              right: 0,
-              height: `${cutout.height}px`,
-            }}
-            onClick={onClose}
-          />
-        </>
-      ) : (
+      {cutouts.map((rect, idx) => (
         <div
-          className="gb-tour-shield"
-          data-tour-shield="full"
-          aria-hidden="true"
-          style={{ inset: 0 }}
-          onClick={onClose}
-        />
-      )}
-
-      {cutout ? (
-        <div
-          className="gb-tour-cutout-frame"
+          key={`${activeStep.id}-cutout-${idx}`}
+          className="gb-tour-cutout"
           aria-hidden="true"
           style={{
-            left: `${cutout.left}px`,
-            top: `${cutout.top}px`,
-            width: `${cutout.width}px`,
-            height: `${cutout.height}px`,
+            left: `${rect.left}px`,
+            top: `${rect.top}px`,
+            width: `${rect.width}px`,
+            height: `${rect.height}px`,
           }}
         />
-      ) : null}
+      ))}
 
       <div
         ref={popoverRef}
@@ -500,6 +610,34 @@ export function GuidedTourOverlay({
 
         <h3 className="gb-tour-title">{activeStep.title}</h3>
         <p className="gb-tour-body">{activeStep.description}</p>
+
+        {activeStep.id === 'language' ? (
+          <div
+            className="gb-tour-lang-pills"
+            role="group"
+            aria-label={t.tour.languagePickerAriaLabel}
+          >
+            {SUPPORTED_LOCALES.map((code) => (
+              <button
+                key={code}
+                type="button"
+                className={`gb-tour-lang-pill ${
+                  locale === code ? 'gb-tour-lang-pill--active' : ''
+                }`}
+                aria-pressed={locale === code}
+                onClick={() => setLocale(code)}
+              >
+                {t.localeNames[code]}
+              </button>
+            ))}
+          </div>
+        ) : null}
+
+        {statusHint ? (
+          <div className="gb-tour-status-hint" role="status" aria-live="polite">
+            {statusHint}
+          </div>
+        ) : null}
 
         {activeStep.quickActionMessage && onQuickAction ? (
           <div className="gb-tour-quick-action">

@@ -199,12 +199,19 @@ export const fr: TranslationCatalog = {
     finishButton: 'Terminer',
     nextButton: 'Suivant',
     tryItBadge: 'À vous',
+    languagePickerAriaLabel: 'Choisir la langue',
+    stepExecutedHint: '✓ Étape exécutée — observez le spotlight !',
     quickActionTestInvalidPromo: 'Essayer : « test invalid promo »',
     steps: {
+      language: {
+        title: 'Choisissez votre langue',
+        description:
+          'Passez entre English, Français et Español à tout moment depuis la barre du haut.',
+      },
       'run-next-step': {
         title: 'Lancez une étape en direct',
         description:
-          "Cliquez sur Étape suivante pour exécuter l'action et voir le spotlight et le flux s'animer.",
+          'Cliquez sur Étape suivante pour voir l’app s’animer avec les spotlights bleu océan.',
       },
       'flow-diagram': {
         title: 'Explorez le flux backend animé',

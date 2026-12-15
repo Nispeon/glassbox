@@ -10,6 +10,7 @@ export type Locale = 'en' | 'fr' | 'es';
 export const SUPPORTED_LOCALES: readonly Locale[] = ['en', 'fr', 'es'];
 
 export type GuidedTourStepId =
+  | 'language'
   | 'run-next-step'
   | 'flow-diagram'
   | 'network-drawer'
@@ -186,6 +187,8 @@ export interface TranslationCatalog {
     finishButton: string;
     nextButton: string;
     tryItBadge: string;
+    languagePickerAriaLabel: string;
+    stepExecutedHint: string;
     quickActionTestInvalidPromo: string;
     steps: Record<GuidedTourStepId, GuidedTourStepCopy>;
   };

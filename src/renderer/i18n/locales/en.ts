@@ -198,12 +198,19 @@ export const en: TranslationCatalog = {
     finishButton: 'Finish',
     nextButton: 'Next',
     tryItBadge: 'Try it',
+    languagePickerAriaLabel: 'Choose language',
+    stepExecutedHint: '✓ Step executed — watch the spotlight!',
     quickActionTestInvalidPromo: 'Try: "test invalid promo"',
     steps: {
+      language: {
+        title: 'Choose your language',
+        description:
+          'Switch between English, Français, and Español anytime from the top bar.',
+      },
       'run-next-step': {
         title: 'Run a live step',
         description:
-          'Click Run next step to execute the action live and watch the spotlight & flow animate.',
+          'Click Run next step to watch the app update live with Ocean Blue spotlights.',
       },
       'flow-diagram': {
         title: 'Explore the animated backend flow',
