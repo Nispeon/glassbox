@@ -22,6 +22,7 @@ import type {
   DiagramSpec,
   ElementLocator,
   StepAction,
+  StepHighlightSpec,
   UserEventResult,
   WalkthroughPlan,
 } from '../../src/core/types.js';
@@ -47,8 +48,11 @@ function createFakeBrowser() {
         currentUrl = action.url;
       }
     },
-    async highlight(locator: ElementLocator, label?: string) {
-      calls.push({ method: 'highlight', args: [locator, label] });
+    async highlight(locator: ElementLocator, label?: string, opts?: { append?: boolean }) {
+      calls.push({ method: 'highlight', args: opts ? [locator, label, opts] : [locator, label] });
+    },
+    async highlightMany(targets: StepHighlightSpec[]) {
+      calls.push({ method: 'highlightMany', args: [targets] });
     },
     async clearHighlight() {
       calls.push({ method: 'clearHighlight', args: [] });
@@ -660,6 +664,27 @@ describe('mcp-server end-to-end over InMemoryTransport + localhost HTTP bridge',
         label: 'Updated total',
       },
     });
+    await client.callTool({
+      name: 'browser_highlight',
+      arguments: {
+        locator: { by: 'testId', testId: 'discount-pill' },
+        label: '20% off',
+        append: true,
+      },
+    });
+    await client.callTool({
+      name: 'browser_highlight',
+      arguments: {
+        targets: [
+          { locator: { by: 'testId', testId: 'summary-card' }, label: 'Order summary' },
+          { locator: { by: 'testId', testId: 'ws-feed' }, label: 'Live updates' },
+        ],
+      },
+    });
+    await client.callTool({
+      name: 'browser_clear_highlight',
+      arguments: {},
+    });
 
     fakeBrowser.setDomSummary('<main><h1>Cart</h1></main>');
     const snapResult = await client.callTool({
@@ -708,6 +733,23 @@ describe('mcp-server end-to-end over InMemoryTransport + localhost HTTP bridge',
         {
           method: 'highlight',
           args: [{ by: 'text', text: 'Order Total' }, 'Updated total'],
+        },
+        {
+          method: 'highlight',
+          args: [{ by: 'testId', testId: 'discount-pill' }, '20% off', { append: true }],
+        },
+        {
+          method: 'highlightMany',
+          args: [
+            [
+              { locator: { by: 'testId', testId: 'summary-card' }, label: 'Order summary' },
+              { locator: { by: 'testId', testId: 'ws-feed' }, label: 'Live updates' },
+            ],
+          ],
+        },
+        {
+          method: 'clearHighlight',
+          args: [],
         },
       ]),
     );

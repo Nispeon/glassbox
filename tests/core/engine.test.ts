@@ -7,6 +7,7 @@ import type {
   CodeWalkthroughPlan,
   ElementLocator,
   StepAction,
+  StepHighlightSpec,
   WalkthroughPlan,
   WalkthroughSessionState,
 } from '../../src/core/types.js';
@@ -45,8 +46,11 @@ function createFakeBrowser() {
         currentUrl = action.url;
       }
     },
-    async highlight(locator: ElementLocator, label?: string) {
-      calls.push({ method: 'highlight', args: [locator, label] });
+    async highlight(locator: ElementLocator, label?: string, opts?: { append?: boolean }) {
+      calls.push({ method: 'highlight', args: [locator, label, opts] });
+    },
+    async highlightMany(targets: StepHighlightSpec[]) {
+      calls.push({ method: 'highlightMany', args: [targets] });
     },
     async clearHighlight() {
       calls.push({ method: 'clearHighlight', args: [] });
@@ -623,6 +627,70 @@ describe('WalkthroughEngine', () => {
       expect(event.status).toBe('message');
       expect(event.message?.id).toBe(errorMsg.id);
       expect(event.context?.lastError).toBe('Expected confirmation banner to be visible');
+    });
+  });
+
+  describe('Step highlights and highlight action', () => {
+    it('runs step.highlights via highlightMany after performAction and before captureScreenshot, and supports action type highlight', async () => {
+      const browser = createFakeBrowser();
+      const { clock } = createFakeClock(80_000);
+      const engine = createWalkthroughEngine({ browser: browser.driver, clock });
+
+      const plan: WalkthroughPlan = {
+        title: 'Attention highlights walkthrough',
+        baseUrl: 'http://localhost:3000',
+        steps: [
+          {
+            id: 's-goto',
+            title: 'Open dashboard',
+            headline: 'Shows the redesigned pricing card and status pill.',
+            action: { type: 'goto', url: '/dashboard' },
+            highlights: [
+              { locator: { by: 'testId', testId: 'pricing-card' }, label: 'New pricing tier' },
+              { locator: { by: 'testId', testId: 'status-pill' }, label: 'Live sync status' },
+            ],
+          },
+          {
+            id: 's-focus',
+            title: 'Inspect audit log',
+            headline: 'Focuses attention on the audit trail without clicking.',
+            action: {
+              type: 'highlight',
+              locator: { by: 'role', role: 'region', name: 'Audit log' },
+              label: 'Immutable entries',
+            },
+          },
+        ],
+      };
+
+      const session = engine.createSession(plan);
+      await engine.runStep(session.sessionId, 0);
+
+      const methodsStep0 = browser.calls.map((c) => c.method);
+      const actionIdx = methodsStep0.indexOf('performAction');
+      const highlightIdx = methodsStep0.indexOf('highlightMany');
+      const screenshotIdx = methodsStep0.indexOf('captureScreenshot');
+
+      expect(actionIdx).toBeGreaterThan(-1);
+      expect(highlightIdx).toBeGreaterThan(actionIdx);
+      expect(screenshotIdx).toBeGreaterThan(highlightIdx);
+      expect(browser.calls[highlightIdx]?.args[0]).toEqual(plan.steps[0]!.highlights);
+
+      browser.calls.length = 0;
+      await engine.runStep(session.sessionId, 1);
+
+      expect(browser.calls).toContainEqual({
+        method: 'performAction',
+        args: [
+          {
+            type: 'highlight',
+            locator: { by: 'role', role: 'region', name: 'Audit log' },
+            label: 'Immutable entries',
+          },
+          { spotlightLabel: 'Inspect audit log' },
+        ],
+      });
+      expect(browser.calls.some((c) => c.method === 'highlightMany')).toBe(false);
     });
   });
 

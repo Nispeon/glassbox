@@ -59,6 +59,13 @@ function formatActionPill(action: StepAction): { verb: string; detail: string } 
         detail: `${state} ${formatLocatorLabel(action.locator)}${suffix}`,
       };
     }
+    case 'highlight':
+      return {
+        verb: 'Highlight',
+        detail: action.label
+          ? `${formatLocatorLabel(action.locator)} — ${action.label}`
+          : formatLocatorLabel(action.locator),
+      };
   }
 }
 

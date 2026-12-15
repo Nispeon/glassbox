@@ -2,7 +2,11 @@ import { timingSafeEqual } from 'node:crypto';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { z, ZodError } from 'zod';
 import type { WalkthroughEngine } from '../core/engine.js';
-import { ElementLocatorSchema, StepActionSchema } from '../core/schemas.js';
+import {
+  ElementLocatorSchema,
+  StepActionSchema,
+  StepHighlightSpecSchema,
+} from '../core/schemas.js';
 import type {
   BrowserDriver,
   CodeWalkthroughEditOp,
@@ -55,10 +59,16 @@ const ActionBodySchema = z.object({
   opts: z.object({ spotlightLabel: z.string().optional() }).optional(),
 });
 
-const HighlightBodySchema = z.object({
-  locator: ElementLocatorSchema,
-  label: z.string().optional(),
-});
+const HighlightBodySchema = z.union([
+  z.object({
+    targets: z.array(StepHighlightSpecSchema).min(1),
+  }),
+  z.object({
+    locator: ElementLocatorSchema,
+    label: z.string().optional(),
+    append: z.boolean().optional(),
+  }),
+]);
 
 const RunStepBodySchema = z.object({
   index: z.number().int().min(0),
@@ -243,7 +253,15 @@ export function createBridgeServer(deps: BridgeServerDeps): BridgeServer {
 
     if (method === 'POST' && pathname === '/browser/highlight') {
       const body = HighlightBodySchema.parse(await readJsonBody(req));
-      await deps.browser.highlight(body.locator, body.label);
+      if ('targets' in body) {
+        await deps.browser.highlightMany(body.targets);
+      } else {
+        await deps.browser.highlight(
+          body.locator,
+          body.label,
+          body.append !== undefined ? { append: body.append } : undefined,
+        );
+      }
       sendJson(res, 200, { ok: true });
       return;
     }
