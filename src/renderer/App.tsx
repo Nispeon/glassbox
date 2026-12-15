@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { AgentConnectionState, ChatMessage, WalkthroughSessionState } from '../core/types.js';
 import type { LaunchedPrSession } from '../launcher/index.js';
 import { ChatPanel } from './components/ChatPanel.js';
@@ -11,6 +11,7 @@ import type { GlassboxApi } from './ipc-types.js';
 
 export interface AppProps {
   api?: GlassboxApi;
+  liveViewport?: ReactNode;
 }
 
 const AGENT_STATUS_LABELS: Record<AgentConnectionState, string> = {
@@ -34,7 +35,7 @@ function appendChatMessage(
   };
 }
 
-export function App({ api }: AppProps) {
+export function App({ api, liveViewport }: AppProps) {
   const resolvedApi = api ?? (typeof window !== 'undefined' ? window.glassbox : undefined);
   const [session, setSession] = useState<WalkthroughSessionState | null>(null);
   const [urlInput, setUrlInput] = useState('');
@@ -345,8 +346,13 @@ export function App({ api }: AppProps) {
             }
           }}
         />
-      ) : (
-      <div className="gb-main">
+      ) : null}
+
+      {!(viewMode === 'code' && session) || liveViewport !== undefined ? (
+      <div
+        className="gb-main"
+        style={viewMode === 'code' && session ? { display: 'none' } : undefined}
+      >
         <section className="gb-left-pane" style={{ width: `${leftRatio}%` }}>
           {session ? (
             <TransportBar
@@ -379,6 +385,22 @@ export function App({ api }: AppProps) {
           ) : null}
 
           <div className="gb-viewport" data-testid="browser-viewport" ref={viewportRef}>
+            {liveViewport !== undefined ? (
+              <div
+                className="gb-live-viewport-host"
+                style={{
+                  display:
+                    session !== null &&
+                    viewMode === 'live' &&
+                    session.viewingSnapshotIndex === null &&
+                    !prLauncherOpen
+                      ? 'flex'
+                      : 'none',
+                }}
+              >
+                {liveViewport}
+              </div>
+            ) : null}
             {session === null ? (
               <div className="gb-empty-state">
                 <div className="gb-empty-brand">
@@ -442,9 +464,9 @@ export function App({ api }: AppProps) {
                   )}
                 </div>
               </>
-            ) : (
+            ) : liveViewport === undefined ? (
               <div className="gb-live-placeholder">Live browser active</div>
-            )}
+            ) : null}
           </div>
         </section>
 
@@ -526,7 +548,7 @@ export function App({ api }: AppProps) {
           )}
         </aside>
       </div>
-      )}
+      ) : null}
 
       <PrLauncherModal
         open={prLauncherOpen}

@@ -12,6 +12,7 @@
     "dev": "npm run build:node && concurrently \"vite\" \"wait-on http://127.0.0.1:5173 && GLASSBOX_DEV_URL=http://127.0.0.1:5173 electron .\"",
     "build:node": "node scripts/build-node.mjs",
     "build:renderer": "vite build",
+    "build:pages": "vite build --config vite.pages.config.ts",
     "build": "npm run build:node && npm run build:renderer",
     "start": "npm run build && electron .",
     "demo": "node examples/demo-app/server.mjs",
@@ -20,7 +21,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:unit": "vitest run tests/core tests/bridge tests/launcher tests/main tests/renderer tests/demo",
+    "test:unit": "vitest run tests/core tests/bridge tests/launcher tests/main tests/renderer tests/demo tests/web-demo",
     "test:browser": "vitest run tests/browser",
     "test:e2e": "npm run build && vitest run tests/e2e"
   },

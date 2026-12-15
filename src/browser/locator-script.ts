@@ -30,7 +30,11 @@ function isVisible(el) {
     cur = cur.parentElement;
   }
   var rect = el.getBoundingClientRect();
-  return rect.width > 0 && rect.height > 0;
+  if (rect.width > 0 && rect.height > 0) return true;
+  if (typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent || '')) {
+    return !el.hasAttribute('hidden');
+  }
+  return false;
 }
 
 function getLabelText(labelEl) {
@@ -299,7 +303,7 @@ export function buildFindElementExpression(
     }
     const visible = matches.filter(isVisible);
     const chosen = ${visibleOnly ? 'visible[0] || null' : 'visible[0] || matches[0] || null'};
-    if (chosen && ${scrollIntoView ? 'true' : 'false'}) {
+    if (chosen && ${scrollIntoView ? 'true' : 'false'} && typeof chosen.scrollIntoView === 'function') {
       try {
         chosen.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
       } catch {

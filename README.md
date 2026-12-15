@@ -2,6 +2,10 @@
   <img src="./docs/assets/logo.svg" alt="Glassbox logo" width="72" height="72" />
   <h1>Glassbox</h1>
   <p><strong>See through every PR. Interactive visual walkthroughs for AI-built web apps.</strong></p>
+  <p>
+    <a href="https://nispeon.github.io/glassbox/"><strong>▶ Try the Interactive Web Demo</strong></a>
+    — zero-install Live Walkthrough + Code Walkthrough in your browser
+  </p>
 </div>
 
 Glassbox pairs a native embedded Chromium browser with step-by-step playback, auto-captured backend network/WebSocket traffic, step-synced animated architecture diagrams, and a **harness-agnostic MCP chat**—so you can test and understand what your coding agents built without reading walls of markdown.
@@ -65,7 +69,11 @@ For local development with Vite hot reload:
 npm run dev
 ```
 
-### Try the built-in Demo App
+### Try the Interactive Web Demo (Zero Install)
+
+Want to try Glassbox before installing anything? Open the **[Interactive Browser Demo](https://nispeon.github.io/glassbox/)** directly in your browser—it runs the full Glassbox UI against an embedded Acme Cloud Express Checkout app with pulsing Ocean Blue spotlights, captured HTTP/WebSocket traffic, animated 5-layer diagrams, side-by-side Code Walkthrough diffs, and live off-script chat commands.
+
+### Try the built-in Demo App (Local Electron)
 
 Glassbox ships with a self-contained Express Checkout + Live WebSocket demo app under [`examples/demo-app/`](./examples/demo-app/):
 
