@@ -163,6 +163,15 @@ describe('Electron E2E smoke test', () => {
 
   it('pushes a walkthrough over MCP, executes live steps in WebContentsView with CDP capture, reviews snapshots, and exchanges chat messages', async () => {
     const page = await waitForRendererWindow(electronApp);
+    const consoleErrors: string[] = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') {
+        consoleErrors.push(msg.text());
+      }
+    });
+    page.on('pageerror', (err) => {
+      consoleErrors.push(err.message);
+    });
     await page.waitForLoadState('domcontentloaded');
 
     // Empty state before any agent connects
@@ -320,5 +329,45 @@ describe('Electron E2E smoke test', () => {
     await page
       .getByText('It created order ord_9001 with HTTP 201.')
       .waitFor({ state: 'visible', timeout: 5_000 });
+
+    // Embedded browser navigation controls (Back / Forward / Reload) reflect WebContentsView history
+    const backBtn = page.getByRole('button', { name: /^back$/i });
+    const forwardBtn = page.getByRole('button', { name: /^forward$/i });
+    const reloadBtn = page.getByRole('button', { name: /^reload$/i });
+    const urlBox = page.getByRole('textbox', { name: /browser url/i });
+
+    expect(await backBtn.isEnabled()).toBe(true);
+    expect(await forwardBtn.isEnabled()).toBe(false);
+    expect(await reloadBtn.isEnabled()).toBe(true);
+
+    await backBtn.click();
+    await page.waitForFunction(
+      () => {
+        const fwd = document.querySelector('button[aria-label="Forward"]') as HTMLButtonElement | null;
+        return Boolean(fwd && !fwd.disabled);
+      },
+      undefined,
+      { timeout: 5_000 },
+    );
+
+    await forwardBtn.click();
+    await page.waitForFunction(
+      () => {
+        const input = document.querySelector('input[aria-label="Browser URL"]') as HTMLInputElement | null;
+        return Boolean(input && input.value.includes('/checkout'));
+      },
+      undefined,
+      { timeout: 5_000 },
+    );
+    expect(await urlBox.inputValue()).toContain('/checkout');
+
+    await reloadBtn.click();
+    await page.waitForFunction(
+      () => Boolean(document.querySelector('button[aria-label="Reload"]')),
+      undefined,
+      { timeout: 5_000 },
+    );
+
+    expect(consoleErrors).toEqual([]);
   });
 });

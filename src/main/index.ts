@@ -13,6 +13,10 @@ import {
   createWalkthroughEngine,
   exportCodeWalkthroughToHtml,
   exportCodeWalkthroughToMarkdown,
+  mapAppCommandToNavAction,
+  mapKeyInputToNavAction,
+  type BrowserNavAction,
+  type BrowserNavigationState,
   type WalkthroughEngine,
 } from '../core/index.js';
 import type {
@@ -37,12 +41,74 @@ function parsePositiveInt(raw: string | undefined, fallback: number): number {
 
 let mainWindow: BrowserWindow | null = null;
 let browserView: WebContentsView | null = null;
+let browserViewVisible = false;
 let bridgeServer: BridgeServer | null = null;
 let unsubscribeEngine: (() => void) | null = null;
+let gestureNavListener: ((event: Electron.IpcMainEvent, payload: unknown) => void) | null = null;
+let lastSwipeNavAt = 0;
+const SWIPE_NAV_COOLDOWN_MS = 900;
+
+function getBrowserNavigationState(): BrowserNavigationState {
+  if (!browserView || browserView.webContents.isDestroyed()) {
+    return { url: '', canGoBack: false, canGoForward: false, isLoading: false };
+  }
+  const wc = browserView.webContents;
+  return {
+    url: wc.getURL(),
+    canGoBack: wc.navigationHistory.canGoBack(),
+    canGoForward: wc.navigationHistory.canGoForward(),
+    isLoading: wc.isLoading(),
+  };
+}
+
+function emitBrowserNavigationState(): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('glassbox:browser-nav-update', getBrowserNavigationState());
+  }
+}
+
+function executeBrowserNav(
+  action: BrowserNavAction,
+  opts?: { requireVisible?: boolean },
+): boolean {
+  if (!browserView || browserView.webContents.isDestroyed()) {
+    return false;
+  }
+  if (opts?.requireVisible && !browserViewVisible) {
+    return false;
+  }
+
+  const wc = browserView.webContents;
+  switch (action) {
+    case 'back':
+      if (!wc.navigationHistory.canGoBack()) {
+        return false;
+      }
+      wc.navigationHistory.goBack();
+      break;
+    case 'forward':
+      if (!wc.navigationHistory.canGoForward()) {
+        return false;
+      }
+      wc.navigationHistory.goForward();
+      break;
+    case 'reload':
+      if (wc.isLoading()) {
+        wc.stop();
+      } else {
+        wc.reload();
+      }
+      break;
+  }
+
+  emitBrowserNavigationState();
+  return true;
+}
 
 function applyBrowserBounds(bounds: BrowserViewportBounds): void {
   if (!browserView) return;
   const visible = bounds.visible && bounds.width > 0 && bounds.height > 0;
+  browserViewVisible = visible;
   browserView.setVisible(visible);
   if (visible) {
     browserView.setBounds({
@@ -87,9 +153,12 @@ async function createAppWindow(): Promise<void> {
     },
   });
 
+  const browserNavPreloadPath = path.join(__dirname, '../preload/browser-nav.cjs');
+
   browserView = new WebContentsView({
     webPreferences: {
       session: browserSession,
+      preload: browserNavPreloadPath,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -97,7 +166,38 @@ async function createAppWindow(): Promise<void> {
   });
 
   mainWindow.contentView.addChildView(browserView);
+  browserViewVisible = false;
   browserView.setVisible(false);
+
+  const wc = browserView.webContents;
+  wc.on('did-navigate', emitBrowserNavigationState);
+  wc.on('did-navigate-in-page', emitBrowserNavigationState);
+  wc.on('did-start-loading', emitBrowserNavigationState);
+  wc.on('did-stop-loading', emitBrowserNavigationState);
+  wc.on('did-fail-load', emitBrowserNavigationState);
+  wc.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return;
+    const action = mapKeyInputToNavAction(input);
+    if (!action) return;
+    event.preventDefault();
+    executeBrowserNav(action, { requireVisible: true });
+  });
+
+  mainWindow.on('app-command', (_event, cmd) => {
+    const action = mapAppCommandToNavAction(cmd);
+    if (action) {
+      executeBrowserNav(action, { requireVisible: true });
+    }
+  });
+
+  mainWindow.on('swipe', (_event, direction) => {
+    if (direction === 'left') {
+      executeBrowserNav('back', { requireVisible: true });
+    } else if (direction === 'right') {
+      executeBrowserNav('forward', { requireVisible: true });
+    }
+  });
+
   await browserView.webContents.loadURL('about:blank');
 
   const cdpAdapter = createElectronCdpAdapter(browserView.webContents);
@@ -155,13 +255,47 @@ async function createAppWindow(): Promise<void> {
   mainWindow.on('closed', () => {
     mainWindow = null;
     browserView = null;
+    browserViewVisible = false;
   });
+}
+
+const IPC_HANDLE_CHANNELS = [
+  'glassbox:get-active-session',
+  'glassbox:run-next-step',
+  'glassbox:run-step',
+  'glassbox:replay-from-start',
+  'glassbox:select-snapshot',
+  'glassbox:return-to-live',
+  'glassbox:select-code-stop',
+  'glassbox:toggle-code-stop-reviewed',
+  'glassbox:export-code-walkthrough',
+  'glassbox:post-user-message',
+  'glassbox:send-step-error',
+  'glassbox:end-session',
+  'glassbox:reset-browser-session',
+  'glassbox:navigate-browser',
+  'glassbox:set-browser-bounds',
+  'glassbox:get-browser-nav-state',
+  'glassbox:browser-go-back',
+  'glassbox:browser-go-forward',
+  'glassbox:browser-reload',
+] as const;
+
+function unregisterIpcHandlers(): void {
+  for (const channel of IPC_HANDLE_CHANNELS) {
+    ipcMain.removeHandler(channel);
+  }
+  if (gestureNavListener) {
+    ipcMain.removeListener('glassbox:browser-gesture-nav', gestureNavListener);
+    gestureNavListener = null;
+  }
 }
 
 function registerIpcHandlers(
   engine: WalkthroughEngine,
   browser: ReturnType<typeof createCdpBrowserDriver>,
 ): void {
+  unregisterIpcHandlers();
   ipcMain.handle('glassbox:get-active-session', () => engine.getActiveSession());
   ipcMain.handle('glassbox:run-next-step', (_e, sessionId: string) =>
     engine.runNextStep(sessionId),
@@ -238,9 +372,43 @@ function registerIpcHandlers(
   ipcMain.handle('glassbox:set-browser-bounds', (_e, bounds: BrowserViewportBounds) => {
     applyBrowserBounds(bounds);
   });
+  ipcMain.handle('glassbox:get-browser-nav-state', () => getBrowserNavigationState());
+  ipcMain.handle('glassbox:browser-go-back', () => {
+    executeBrowserNav('back');
+  });
+  ipcMain.handle('glassbox:browser-go-forward', () => {
+    executeBrowserNav('forward');
+  });
+  ipcMain.handle('glassbox:browser-reload', () => {
+    executeBrowserNav('reload');
+  });
+
+  gestureNavListener = (event, payload) => {
+    if (!browserView || browserView.webContents.isDestroyed()) return;
+    if (event.sender !== browserView.webContents) return;
+    if (!payload || typeof payload !== 'object') return;
+    const { action, source } = payload as { action?: unknown; source?: unknown };
+    if (action !== 'back' && action !== 'forward' && action !== 'reload') return;
+    if (source !== 'swipe' && source !== 'mouse') return;
+
+    if (source === 'swipe') {
+      const now = Date.now();
+      if (now - lastSwipeNavAt < SWIPE_NAV_COOLDOWN_MS) {
+        return;
+      }
+      if (executeBrowserNav(action, { requireVisible: true })) {
+        lastSwipeNavAt = now;
+      }
+      return;
+    }
+
+    executeBrowserNav(action, { requireVisible: true });
+  };
+  ipcMain.on('glassbox:browser-gesture-nav', gestureNavListener);
 }
 
 async function cleanup(): Promise<void> {
+  unregisterIpcHandlers();
   unsubscribeEngine?.();
   unsubscribeEngine = null;
   removeRuntimeConfig(process.env.GLASSBOX_RUNTIME_DIR);

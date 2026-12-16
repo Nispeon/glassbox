@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import type { BrowserNavigationState } from '../core/navigation-gestures.js';
 import type { ChatMessage, WalkthroughSessionState } from '../core/types.js';
 import type {
   BrowserViewportBounds,
@@ -55,6 +56,24 @@ const api: GlassboxApi = {
 
   setBrowserBounds: (bounds: BrowserViewportBounds) =>
     ipcRenderer.invoke('glassbox:set-browser-bounds', bounds),
+
+  getBrowserNavigationState: () => ipcRenderer.invoke('glassbox:get-browser-nav-state'),
+
+  onBrowserNavigationUpdate: (listener: (state: BrowserNavigationState) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, state: BrowserNavigationState) => {
+      listener(state);
+    };
+    ipcRenderer.on('glassbox:browser-nav-update', handler);
+    return () => {
+      ipcRenderer.removeListener('glassbox:browser-nav-update', handler);
+    };
+  },
+
+  browserGoBack: () => ipcRenderer.invoke('glassbox:browser-go-back'),
+
+  browserGoForward: () => ipcRenderer.invoke('glassbox:browser-go-forward'),
+
+  browserReload: () => ipcRenderer.invoke('glassbox:browser-reload'),
 };
 
 contextBridge.exposeInMainWorld('glassbox', api);

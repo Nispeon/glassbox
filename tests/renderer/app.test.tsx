@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { WalkthroughPlan, WalkthroughSessionState } from '../../src/core/types.js';
-import type { GlassboxApi } from '../../src/renderer/ipc-types.js';
+import type { BrowserNavigationState, GlassboxApi } from '../../src/renderer/ipc-types.js';
 import { App } from '../../src/renderer/App.js';
 
 function makePlan(): WalkthroughPlan {
@@ -112,8 +112,17 @@ function makeSession(overrides: Partial<WalkthroughSessionState> = {}): Walkthro
   };
 }
 
-function createFakeApi(initialSession: WalkthroughSessionState | null = null) {
+function createFakeApi(
+  initialSession: WalkthroughSessionState | null = null,
+  initialNavState: BrowserNavigationState = {
+    url: initialSession?.liveUrl ?? '',
+    canGoBack: false,
+    canGoForward: false,
+    isLoading: false,
+  },
+) {
   let updateListener: ((state: WalkthroughSessionState) => void) | null = null;
+  let navListener: ((state: BrowserNavigationState) => void) | null = null;
 
   const api: GlassboxApi = {
     getActiveSession: vi.fn(async () => initialSession),
@@ -159,12 +168,25 @@ function createFakeApi(initialSession: WalkthroughSessionState | null = null) {
     resetBrowserSession: vi.fn(async () => undefined),
     navigateBrowser: vi.fn(async () => undefined),
     setBrowserBounds: vi.fn(async () => undefined),
+    getBrowserNavigationState: vi.fn(async () => initialNavState),
+    onBrowserNavigationUpdate: vi.fn((cb) => {
+      navListener = cb;
+      return () => {
+        if (navListener === cb) navListener = null;
+      };
+    }),
+    browserGoBack: vi.fn(async () => undefined),
+    browserGoForward: vi.fn(async () => undefined),
+    browserReload: vi.fn(async () => undefined),
   };
 
   return {
     api,
     emitSessionUpdate(next: WalkthroughSessionState) {
       updateListener?.(next);
+    },
+    emitNavUpdate(next: BrowserNavigationState) {
+      navListener?.(next);
     },
   };
 }
@@ -770,5 +792,121 @@ describe('Glassbox Renderer App', () => {
     expect(await screen.findByText('Add checkout promo validation')).toBeInTheDocument();
     expect(container.querySelector('.gb-brand svg[aria-hidden="true"]')).toBeInTheDocument();
     expect(container.querySelector('.gb-empty-state')).not.toBeInTheDocument();
+  });
+
+  it('renders Back, Forward, and Reload buttons, syncs URL on nav updates, and invokes navigation APIs', async () => {
+    const user = userEvent.setup();
+    const session = makeSession();
+    const { api, emitNavUpdate } = createFakeApi(session, {
+      url: 'http://localhost:3000/checkout',
+      canGoBack: false,
+      canGoForward: false,
+      isLoading: false,
+    });
+
+    render(<App api={api} />);
+
+    const backBtn = await screen.findByRole('button', { name: /^back$/i });
+    const forwardBtn = screen.getByRole('button', { name: /^forward$/i });
+    const reloadBtn = screen.getByRole('button', { name: /^reload$/i });
+    const urlInput = screen.getByRole('textbox', { name: /browser url/i }) as HTMLInputElement;
+
+    await waitFor(() => {
+      expect(urlInput.value).toBe('http://localhost:3000/checkout');
+    });
+    expect(backBtn).toBeDisabled();
+    expect(forwardBtn).toBeDisabled();
+    expect(reloadBtn).toBeEnabled();
+
+    act(() => {
+      emitNavUpdate({
+        url: 'http://localhost:3000/orders/1',
+        canGoBack: true,
+        canGoForward: true,
+        isLoading: true,
+      });
+    });
+
+    await waitFor(() => {
+      expect(urlInput.value).toBe('http://localhost:3000/orders/1');
+      expect(backBtn).toBeEnabled();
+      expect(forwardBtn).toBeEnabled();
+    });
+    expect(screen.getByRole('button', { name: /stop loading/i })).toBeInTheDocument();
+
+    // Clicking Stop loading while isLoading calls browserReload
+    await user.click(screen.getByRole('button', { name: /stop loading/i }));
+    expect(api.browserReload).toHaveBeenCalledTimes(1);
+
+    // Finish loading -> Reload button returns
+    act(() => {
+      emitNavUpdate({
+        url: 'http://localhost:3000/orders/1',
+        canGoBack: true,
+        canGoForward: true,
+        isLoading: false,
+      });
+    });
+
+    await user.click(backBtn);
+    expect(api.browserGoBack).toHaveBeenCalledTimes(1);
+
+    await user.click(forwardBtn);
+    expect(api.browserGoForward).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole('button', { name: /^reload$/i }));
+    expect(api.browserReload).toHaveBeenCalledTimes(2);
+
+    // Do not clobber URL input while user is actively editing it
+    await user.click(urlInput);
+    await user.clear(urlInput);
+    await user.type(urlInput, 'http://localhost:3000/typing');
+    act(() => {
+      emitNavUpdate({
+        url: 'http://localhost:3000/background-nav',
+        canGoBack: true,
+        canGoForward: false,
+        isLoading: false,
+      });
+    });
+    expect(urlInput.value).toBe('http://localhost:3000/typing');
+  });
+
+  it('handles mouse side buttons 3/4 and keyboard shortcuts in live mode without hijacking editable inputs', async () => {
+    const user = userEvent.setup();
+    const session = makeSession();
+    const { api } = createFakeApi(session, {
+      url: 'http://localhost:3000/checkout',
+      canGoBack: true,
+      canGoForward: true,
+      isLoading: false,
+    });
+
+    render(<App api={api} />);
+    await screen.findByRole('button', { name: /^back$/i });
+
+    fireEvent.mouseUp(window, { button: 3 });
+    expect(api.browserGoBack).toHaveBeenCalledTimes(1);
+
+    fireEvent.mouseUp(window, { button: 4 });
+    expect(api.browserGoForward).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true });
+    expect(api.browserGoBack).toHaveBeenCalledTimes(2);
+
+    fireEvent.keyDown(window, { key: 'ArrowRight', altKey: true });
+    expect(api.browserGoForward).toHaveBeenCalledTimes(2);
+
+    fireEvent.keyDown(window, { key: 'F5' });
+    expect(api.browserReload).toHaveBeenCalledTimes(1);
+
+    // Shortcuts inside editable inputs must NOT navigate away
+    const chatInput = screen.getByRole('textbox', { name: /message agent/i });
+    await user.click(chatInput);
+    fireEvent.keyDown(chatInput, { key: 'ArrowLeft', altKey: true });
+    fireEvent.keyDown(chatInput, { key: 'F5' });
+
+    expect(api.browserGoBack).toHaveBeenCalledTimes(2);
+    expect(api.browserReload).toHaveBeenCalledTimes(1);
   });
 });
