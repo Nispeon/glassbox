@@ -153,6 +153,9 @@ function createFakeApi(initialSession: WalkthroughSessionState | null = null) {
     sendStepErrorToAgent: vi.fn(async () => {
       throw new Error('sendStepErrorToAgent not stubbed');
     }),
+    clearStepError: vi.fn(async () => {
+      throw new Error('clearStepError not stubbed');
+    }),
     endSession: vi.fn(async () => {
       throw new Error('endSession not stubbed');
     }),
@@ -431,6 +434,42 @@ describe('Glassbox Renderer App', () => {
     await user.click(sendErrBtn);
 
     expect(api.sendStepErrorToAgent).toHaveBeenCalledWith('sess-1', 1);
+  });
+
+  it('calls clearStepError and removes the error banner when clicking Clear error', async () => {
+    const user = userEvent.setup();
+    const session = makeSession({ currentStepIndex: 1 });
+    session.steps[1] = {
+      spec: session.plan.steps[1]!,
+      status: 'failed',
+      error: 'Timeout waiting for [label="Promo code"]',
+    };
+
+    const clearedSession = structuredClone(session);
+    clearedSession.steps[1] = {
+      spec: clearedSession.plan.steps[1]!,
+      status: 'pending',
+    };
+
+    const { api } = createFakeApi(session);
+    vi.mocked(api.clearStepError).mockResolvedValue(clearedSession);
+
+    render(<App api={api} />);
+
+    expect(
+      await screen.findByText('Timeout waiting for [label="Promo code"]'),
+    ).toBeInTheDocument();
+
+    const clearErrBtn = screen.getByRole('button', { name: /clear error/i });
+    await user.click(clearErrBtn);
+
+    expect(api.clearStepError).toHaveBeenCalledWith('sess-1', 1);
+
+    await waitFor(() => {
+      expect(
+        screen.queryByText('Timeout waiting for [label="Promo code"]'),
+      ).not.toBeInTheDocument();
+    });
   });
 
   it('calls boundary API for Run next step, Replay from Step 1, Reset session, End walkthrough, and Go URL', async () => {

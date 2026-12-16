@@ -436,6 +436,12 @@ export function App({ api, liveViewport }: AppProps) {
                     .sendStepErrorToAgent(session.sessionId, stepIndex)
                     .then((msg) => setSession((prev) => appendChatMessage(prev, msg)));
                 }}
+                onClearStepError={(stepIndex) => {
+                  if (!resolvedApi) return;
+                  void resolvedApi
+                    .clearStepError(session.sessionId, stepIndex)
+                    .then((next) => setSession(next));
+                }}
               />
               <div
                 role="separator"

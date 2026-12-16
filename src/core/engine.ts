@@ -72,6 +72,7 @@ export interface WalkthroughEngine {
   returnToLive(sessionId: string): WalkthroughSessionState;
   postUserMessage(sessionId: string, text: string): ChatMessage;
   sendStepErrorToAgent(sessionId: string, stepIndex: number): Promise<ChatMessage>;
+  clearStepError(sessionId: string, stepIndex?: number): WalkthroughSessionState;
   postAgentReply(sessionId: string, text: string): ChatMessage;
   awaitUserEvent(sessionId: string, opts?: AwaitUserEventOptions): Promise<UserEventResult>;
   endSession(sessionId: string): WalkthroughSessionState;
@@ -972,6 +973,38 @@ export function createWalkthroughEngine(deps: WalkthroughEngineDeps): Walkthroug
 
       const formatted = formatStepErrorReport(stepIndex, step, record.state.liveUrl);
       return engine.postUserMessage(sessionId, formatted);
+    },
+
+    clearStepError(sessionId: string, stepIndex?: number): WalkthroughSessionState {
+      const record = requireRecord(sessionId);
+      if (record.state.steps.length === 0) {
+        throw new Error('Cannot clear step error: walkthrough has no steps');
+      }
+
+      const targetIndex = stepIndex ?? record.state.currentStepIndex;
+      if (targetIndex < 0 && stepIndex === undefined) {
+        throw new Error('Cannot clear step error: no current step is selected');
+      }
+
+      if (
+        !Number.isInteger(targetIndex) ||
+        targetIndex < 0 ||
+        targetIndex >= record.state.steps.length
+      ) {
+        throw new Error(
+          `Step index ${targetIndex} out of bounds (0..${record.state.steps.length - 1})`,
+        );
+      }
+
+      const step = record.state.steps[targetIndex]!;
+      delete step.error;
+      if (step.status === 'failed') {
+        step.status = step.snapshot ? 'paused' : 'pending';
+      }
+
+      touchActivity(record, clock.now());
+      emit(record.state);
+      return structuredClone(record.state);
     },
 
     postAgentReply(sessionId: string, text: string): ChatMessage {

@@ -232,6 +232,9 @@ function registerIpcHandlers(
   ipcMain.handle('glassbox:send-step-error', (_e, sessionId: string, stepIndex: number) =>
     engine.sendStepErrorToAgent(sessionId, stepIndex),
   );
+  ipcMain.handle('glassbox:clear-step-error', (_e, sessionId: string, stepIndex?: number) =>
+    engine.clearStepError(sessionId, stepIndex),
+  );
   ipcMain.handle('glassbox:end-session', (_e, sessionId: string) => engine.endSession(sessionId));
   ipcMain.handle('glassbox:reset-browser-session', () => browser.resetSession());
   ipcMain.handle('glassbox:navigate-browser', (_e, url: string) => browser.goto(url));
