@@ -7,9 +7,12 @@ import {
 
 const MOUSE_DEDUP_WINDOW_MS = 80;
 const PILL_IDLE_HIDE_MS = 360;
+const PRELOAD_INERTIA_WINDOW_MS = 250;
 
 const tracker = createTrackpadSwipeTracker();
 
+let loadedAt = performance.now();
+let firstWheelSeen = false;
 let lastMouseNavAt = 0;
 let pillEl: HTMLDivElement | null = null;
 let hideTimer: ReturnType<typeof setTimeout> | null = null;
@@ -140,10 +143,18 @@ function handleMouseNav(event: MouseEvent): void {
     return;
   }
   lastMouseNavAt = now;
-  ipcRenderer.send('glassbox:browser-gesture-nav', action);
+  ipcRenderer.send('glassbox:browser-gesture-nav', { action, source: 'mouse' });
 }
 
 function handleWheel(event: WheelEvent): void {
+  const now = performance.now();
+  if (event.deltaMode === 0 && !firstWheelSeen) {
+    firstWheelSeen = true;
+    if (now - loadedAt < PRELOAD_INERTIA_WINDOW_MS) {
+      tracker.lockCurrentMotion(now);
+    }
+  }
+
   const { canScrollLeft, canScrollRight } = getHorizontalScrollBounds(event.target);
   const result = tracker.feed({
     deltaX: event.deltaX,
@@ -151,12 +162,15 @@ function handleWheel(event: WheelEvent): void {
     deltaMode: event.deltaMode,
     canScrollLeft,
     canScrollRight,
-    nowMs: performance.now(),
+    nowMs: now,
   });
 
   if (result.action) {
     hidePill();
-    ipcRenderer.send('glassbox:browser-gesture-nav', result.action);
+    ipcRenderer.send('glassbox:browser-gesture-nav', {
+      action: result.action,
+      source: 'swipe',
+    });
     return;
   }
 
@@ -173,3 +187,10 @@ window.addEventListener('auxclick', handleMouseNav, { capture: true });
 window.addEventListener('wheel', handleWheel, { passive: true });
 window.addEventListener('blur', resetGestureState);
 window.addEventListener('pagehide', resetGestureState);
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted) {
+    loadedAt = performance.now();
+    firstWheelSeen = false;
+    resetGestureState();
+  }
+});

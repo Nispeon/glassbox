@@ -44,7 +44,9 @@ let browserView: WebContentsView | null = null;
 let browserViewVisible = false;
 let bridgeServer: BridgeServer | null = null;
 let unsubscribeEngine: (() => void) | null = null;
-let gestureNavListener: ((event: Electron.IpcMainEvent, action: unknown) => void) | null = null;
+let gestureNavListener: ((event: Electron.IpcMainEvent, payload: unknown) => void) | null = null;
+let lastSwipeNavAt = 0;
+const SWIPE_NAV_COOLDOWN_MS = 900;
 
 function getBrowserNavigationState(): BrowserNavigationState {
   if (!browserView || browserView.webContents.isDestroyed()) {
@@ -381,10 +383,25 @@ function registerIpcHandlers(
     executeBrowserNav('reload');
   });
 
-  gestureNavListener = (event, action) => {
+  gestureNavListener = (event, payload) => {
     if (!browserView || browserView.webContents.isDestroyed()) return;
     if (event.sender !== browserView.webContents) return;
+    if (!payload || typeof payload !== 'object') return;
+    const { action, source } = payload as { action?: unknown; source?: unknown };
     if (action !== 'back' && action !== 'forward' && action !== 'reload') return;
+    if (source !== 'swipe' && source !== 'mouse') return;
+
+    if (source === 'swipe') {
+      const now = Date.now();
+      if (now - lastSwipeNavAt < SWIPE_NAV_COOLDOWN_MS) {
+        return;
+      }
+      if (executeBrowserNav(action, { requireVisible: true })) {
+        lastSwipeNavAt = now;
+      }
+      return;
+    }
+
     executeBrowserNav(action, { requireVisible: true });
   };
   ipcMain.on('glassbox:browser-gesture-nav', gestureNavListener);

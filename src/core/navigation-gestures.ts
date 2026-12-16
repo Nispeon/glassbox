@@ -20,7 +20,8 @@ export interface TrackpadSwipeTrackerOptions {
   triggerThresholdPx?: number;
   indicatorThresholdPx?: number;
   idleResetMs?: number;
-  cooldownMs?: number;
+  gestureGapMs?: number;
+  minCooldownMs?: number;
   dominanceRatio?: number;
 }
 
@@ -45,6 +46,7 @@ export interface TrackpadSwipeResult {
 
 export interface TrackpadSwipeTracker {
   feed(sample: TrackpadWheelSample): TrackpadSwipeResult;
+  lockCurrentMotion(nowMs: number): void;
   reset(): void;
 }
 
@@ -143,15 +145,17 @@ export function mapKeyInputToNavAction(
 export function createTrackpadSwipeTracker(
   opts: TrackpadSwipeTrackerOptions = {},
 ): TrackpadSwipeTracker {
-  const triggerThresholdPx = opts.triggerThresholdPx ?? 105;
-  const indicatorThresholdPx = opts.indicatorThresholdPx ?? 24;
+  const triggerThresholdPx = opts.triggerThresholdPx ?? 160;
+  const indicatorThresholdPx = opts.indicatorThresholdPx ?? 30;
   const idleResetMs = opts.idleResetMs ?? 320;
-  const cooldownMs = opts.cooldownMs ?? 650;
+  const gestureGapMs = opts.gestureGapMs ?? 220;
+  const minCooldownMs = opts.minCooldownMs ?? 400;
   const dominanceRatio = opts.dominanceRatio ?? 1.2;
 
   let accumulatedX = 0;
   let lastEventMs: number | null = null;
-  let cooldownUntilMs = 0;
+  let locked = false;
+  let lockedAtMs = 0;
 
   function buildIndicator(): TrackpadSwipeIndicator | null {
     const absAcc = Math.abs(accumulatedX);
@@ -167,10 +171,18 @@ export function createTrackpadSwipeTracker(
     return { direction, progress };
   }
 
+  function lockCurrentMotion(nowMs: number): void {
+    accumulatedX = 0;
+    locked = true;
+    lockedAtMs = nowMs;
+    lastEventMs = nowMs;
+  }
+
   function reset(): void {
     accumulatedX = 0;
     lastEventMs = null;
-    cooldownUntilMs = 0;
+    locked = false;
+    lockedAtMs = 0;
   }
 
   function feed(sample: TrackpadWheelSample): TrackpadSwipeResult {
@@ -178,8 +190,15 @@ export function createTrackpadSwipeTracker(
       return { action: null, indicator: null };
     }
 
-    if (sample.nowMs < cooldownUntilMs) {
-      return { action: null, indicator: null };
+    if (locked) {
+      const sinceLastEvent = lastEventMs === null ? Infinity : sample.nowMs - lastEventMs;
+      const sinceLocked = sample.nowMs - lockedAtMs;
+      if (sinceLastEvent < gestureGapMs || sinceLocked < minCooldownMs) {
+        lastEventMs = sample.nowMs;
+        return { action: null, indicator: null };
+      }
+      locked = false;
+      accumulatedX = 0;
     }
 
     if (lastEventMs !== null && sample.nowMs - lastEventMs > idleResetMs) {
@@ -215,13 +234,12 @@ export function createTrackpadSwipeTracker(
 
     if (Math.abs(accumulatedX) >= triggerThresholdPx) {
       const action: 'back' | 'forward' = accumulatedX < 0 ? 'back' : 'forward';
-      accumulatedX = 0;
-      cooldownUntilMs = sample.nowMs + cooldownMs;
+      lockCurrentMotion(sample.nowMs);
       return { action, indicator: null };
     }
 
     return { action: null, indicator: buildIndicator() };
   }
 
-  return { feed, reset };
+  return { feed, lockCurrentMotion, reset };
 }

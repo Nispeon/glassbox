@@ -66,9 +66,9 @@ describe('navigation-gestures', () => {
     it('emits smooth indicator progress and triggers back on left-edge horizontal swipe', () => {
       const tracker = createTrackpadSwipeTracker();
 
-      // Below indicator threshold (24px)
+      // Below indicator threshold (30px)
       const r1 = tracker.feed({
-        deltaX: -15,
+        deltaX: -20,
         deltaY: 1,
         deltaMode: 0,
         canScrollLeft: false,
@@ -77,9 +77,9 @@ describe('navigation-gestures', () => {
       });
       expect(r1).toEqual({ action: null, indicator: null });
 
-      // Crosses indicator threshold (total -40px)
+      // Crosses indicator threshold (total -55px >= 30px)
       const r2 = tracker.feed({
-        deltaX: -25,
+        deltaX: -35,
         deltaY: 2,
         deltaMode: 0,
         canScrollLeft: false,
@@ -92,9 +92,9 @@ describe('navigation-gestures', () => {
       expect(r2.indicator?.progress).toBeGreaterThan(0);
       expect(r2.indicator?.progress).toBeLessThan(1);
 
-      // Accumulates more (total -85px)
+      // Accumulates more (total -115px) — still below calibrated 160px trigger
       const r3 = tracker.feed({
-        deltaX: -45,
+        deltaX: -60,
         deltaY: -3,
         deltaMode: 0,
         canScrollLeft: false,
@@ -105,9 +105,22 @@ describe('navigation-gestures', () => {
       expect(r3.indicator?.direction).toBe('back');
       expect(r3.indicator?.progress).toBeGreaterThan(r2.indicator!.progress);
 
-      // Crosses trigger threshold (total -115px >= 105px)
+      // Small nudge up to -150px still shows indicator progress without firing
+      const r3b = tracker.feed({
+        deltaX: -35,
+        deltaY: 0,
+        deltaMode: 0,
+        canScrollLeft: false,
+        canScrollRight: false,
+        nowMs: 150,
+      });
+      expect(r3b.action).toBeNull();
+      expect(r3b.indicator?.direction).toBe('back');
+      expect(r3b.indicator?.progress).toBeLessThan(1);
+
+      // Crosses calibrated trigger threshold (total -170px >= 160px)
       const r4 = tracker.feed({
-        deltaX: -30,
+        deltaX: -20,
         deltaY: 0,
         deltaMode: 0,
         canScrollLeft: false,
@@ -122,7 +135,7 @@ describe('navigation-gestures', () => {
 
       expect(
         tracker.feed({
-          deltaX: 50,
+          deltaX: 60,
           deltaY: 0,
           canScrollLeft: false,
           canScrollRight: false,
@@ -132,7 +145,7 @@ describe('navigation-gestures', () => {
 
       expect(
         tracker.feed({
-          deltaX: 60,
+          deltaX: 110,
           deltaY: 0,
           canScrollLeft: false,
           canScrollRight: false,
@@ -189,7 +202,7 @@ describe('navigation-gestures', () => {
       });
       expect(r2).toEqual({ action: null, indicator: null });
 
-      // Following small horizontal delta starts from zero, so -55px does not trigger 105px
+      // Following small horizontal delta starts from zero, so -55px does not trigger 160px
       const r3 = tracker.feed({
         deltaX: -55,
         deltaY: 0,
@@ -201,11 +214,11 @@ describe('navigation-gestures', () => {
       expect(r3.indicator?.direction).toBe('back');
     });
 
-    it('enforces cooldown so touchpad inertia never double-fires', () => {
-      const tracker = createTrackpadSwipeTracker({ cooldownMs: 650 });
+    it('locks motion across 1500ms+ of continuous inertia events until a genuine idle pause', () => {
+      const tracker = createTrackpadSwipeTracker();
 
       const trigger = tracker.feed({
-        deltaX: -120,
+        deltaX: -180,
         deltaY: 0,
         canScrollLeft: false,
         canScrollRight: false,
@@ -213,8 +226,8 @@ describe('navigation-gestures', () => {
       });
       expect(trigger).toEqual({ action: 'back', indicator: null });
 
-      // Momentum events during cooldown are completely ignored
-      for (const t of [1050, 1200, 1450, 1649]) {
+      // Continuous inertia tail arriving every 20ms for 1600ms must NEVER fire a second jump
+      for (let t = 1020; t <= 2600; t += 20) {
         expect(
           tracker.feed({
             deltaX: -120,
@@ -226,14 +239,101 @@ describe('navigation-gestures', () => {
         ).toEqual({ action: null, indicator: null });
       }
 
-      // After cooldown expires, a fresh swipe works again
+      // After a genuine >= 220ms pause (and >= 400ms since trigger), a fresh swipe triggers cleanly
       expect(
         tracker.feed({
-          deltaX: -120,
+          deltaX: -180,
           deltaY: 0,
           canScrollLeft: false,
           canScrollRight: false,
-          nowMs: 1650,
+          nowMs: 2820,
+        }),
+      ).toEqual({ action: 'back', indicator: null });
+    });
+
+    it('keeps motion locked if gap >= 220ms occurs before minCooldownMs (400ms) elapses', () => {
+      const tracker = createTrackpadSwipeTracker({ gestureGapMs: 220, minCooldownMs: 400 });
+
+      expect(
+        tracker.feed({
+          deltaX: -180,
+          deltaY: 0,
+          canScrollLeft: false,
+          canScrollRight: false,
+          nowMs: 1000,
+        }),
+      ).toEqual({ action: 'back', indicator: null });
+
+      // 250ms pause (>= gestureGapMs), but only 250ms since trigger (< minCooldownMs 400ms)
+      expect(
+        tracker.feed({
+          deltaX: -180,
+          deltaY: 0,
+          canScrollLeft: false,
+          canScrollRight: false,
+          nowMs: 1250,
+        }),
+      ).toEqual({ action: null, indicator: null });
+
+      // Still locked 170ms later even though now 420ms past trigger, because gap from 1250 is < 220ms
+      expect(
+        tracker.feed({
+          deltaX: -180,
+          deltaY: 0,
+          canScrollLeft: false,
+          canScrollRight: false,
+          nowMs: 1420,
+        }),
+      ).toEqual({ action: null, indicator: null });
+
+      // After >= 220ms idle pause from 1420 (and >= 400ms from trigger), fresh swipe fires
+      expect(
+        tracker.feed({
+          deltaX: -180,
+          deltaY: 0,
+          canScrollLeft: false,
+          canScrollRight: false,
+          nowMs: 1640,
+        }),
+      ).toEqual({ action: 'back', indicator: null });
+    });
+
+    it('absorbs leftover inertia tail on newly loaded page via lockCurrentMotion(now)', () => {
+      const tracker = createTrackpadSwipeTracker();
+
+      // Newly loaded page receives first wheel event at t=40ms and locks the current motion
+      tracker.lockCurrentMotion(40);
+      expect(
+        tracker.feed({
+          deltaX: -190,
+          deltaY: 0,
+          canScrollLeft: false,
+          canScrollRight: false,
+          nowMs: 40,
+        }),
+      ).toEqual({ action: null, indicator: null });
+
+      // Residual inertia stream every 20ms for 1000ms is completely absorbed
+      for (let t = 60; t <= 1040; t += 20) {
+        expect(
+          tracker.feed({
+            deltaX: -150,
+            deltaY: 0,
+            canScrollLeft: false,
+            canScrollRight: false,
+            nowMs: t,
+          }),
+        ).toEqual({ action: null, indicator: null });
+      }
+
+      // After >= 220ms pause (at t=1260), a deliberate new swipe triggers
+      expect(
+        tracker.feed({
+          deltaX: -170,
+          deltaY: 0,
+          canScrollLeft: false,
+          canScrollRight: false,
+          nowMs: 1260,
         }),
       ).toEqual({ action: 'back', indicator: null });
     });
