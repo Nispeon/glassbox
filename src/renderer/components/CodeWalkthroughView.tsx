@@ -3,7 +3,17 @@ import { buildDiagramLayout } from '../../core/diagram.js';
 import type { CodeWalkthroughTag, WalkthroughSessionState } from '../../core/types.js';
 import { ChatPanel } from './ChatPanel.js';
 import { DiffHunkCard, type DiffAskTarget } from './DiffHunkCard.js';
+import { DiffThemeControls } from './DiffThemeControls.js';
 import { FlowDiagram } from './FlowDiagram.js';
+import {
+  loadDiffSyntaxThemePreference,
+  paletteToCssVars,
+  resolvePalette,
+  saveDiffSyntaxThemePreference,
+  type DiffSyntaxThemePreference,
+  type SyntaxPaletteKey,
+  type SyntaxThemePresetId,
+} from '../syntax/themes.js';
 
 export interface CodeWalkthroughViewProps {
   session: WalkthroughSessionState;
@@ -54,7 +64,54 @@ export function CodeWalkthroughView({
   const [viewingUncovered, setViewingUncovered] = useState(false);
   const [chatPrefill, setChatPrefill] = useState<{ key: number; text: string } | null>(null);
   const [activeSelectionCardKey, setActiveSelectionCardKey] = useState<string | null>(null);
+  const [themePref, setThemePref] = useState<DiffSyntaxThemePreference>(() =>
+    loadDiffSyntaxThemePreference(),
+  );
   const prefillSeqRef = useRef(0);
+
+  const syntaxPalette = useMemo(
+    () => resolvePalette(themePref.presetId, themePref.overrides[themePref.presetId]),
+    [themePref],
+  );
+  const syntaxCssVars = useMemo(() => paletteToCssVars(syntaxPalette), [syntaxPalette]);
+
+  const updateThemePref = (
+    updater: (prev: DiffSyntaxThemePreference) => DiffSyntaxThemePreference,
+  ) => {
+    setThemePref((prev) => {
+      const next = updater(prev);
+      saveDiffSyntaxThemePreference(next);
+      return next;
+    });
+  };
+
+  const handleSelectThemePreset = (presetId: SyntaxThemePresetId) => {
+    updateThemePref((prev) => ({ ...prev, presetId }));
+  };
+
+  const handleChangeSyntaxColor = (key: SyntaxPaletteKey, hex: string) => {
+    updateThemePref((prev) => ({
+      ...prev,
+      overrides: {
+        ...prev.overrides,
+        [prev.presetId]: {
+          ...prev.overrides[prev.presetId],
+          [key]: hex,
+        },
+      },
+    }));
+  };
+
+  const handleResetThemePreset = () => {
+    updateThemePref((prev) => {
+      const nextOverrides = { ...prev.overrides };
+      delete nextOverrides[prev.presetId];
+      return {
+        ...prev,
+        overrides: nextOverrides,
+      };
+    });
+  };
 
   const stops = cw?.stops ?? [];
   const selectedIndex = cw ? Math.min(Math.max(0, cw.selectedStopIndex), Math.max(0, stops.length - 1)) : 0;
@@ -152,7 +209,7 @@ export function CodeWalkthroughView({
   };
 
   return (
-    <div className="gb-cw-shell">
+    <div className="gb-cw-shell" style={syntaxCssVars}>
       {!railCollapsed ? (
         <aside className="gb-cw-rail" data-testid="code-stops-rail" aria-label="Code walkthrough stops">
           <div className="gb-cw-rail-header">
@@ -296,6 +353,13 @@ export function CodeWalkthroughView({
                     Unified
                   </button>
                 </div>
+                <DiffThemeControls
+                  preference={themePref}
+                  palette={syntaxPalette}
+                  onSelectPreset={handleSelectThemePreset}
+                  onChangeColor={handleChangeSyntaxColor}
+                  onResetPreset={handleResetThemePreset}
+                />
                 <button
                   type="button"
                   className="gb-btn gb-btn--sm"
@@ -387,6 +451,13 @@ export function CodeWalkthroughView({
                     Unified
                   </button>
                 </div>
+                <DiffThemeControls
+                  preference={themePref}
+                  palette={syntaxPalette}
+                  onSelectPreset={handleSelectThemePreset}
+                  onChangeColor={handleChangeSyntaxColor}
+                  onResetPreset={handleResetThemePreset}
+                />
                 <button
                   type="button"
                   className="gb-btn gb-btn--sm"
