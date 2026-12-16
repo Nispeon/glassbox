@@ -137,7 +137,7 @@ const GLASSBOX_MCP_INSTRUCTIONS = [
   '   - Tag important stops with `key-change` or `context` (default `normal`) and put subtle invariants or edge-case notes in `observations`.',
   '   - Pass `repoPath` plus `baseRef`/`headRef` so Glassbox reads the truthful local `git diff` automatically (and computes diff coverage / uncovered files).',
   '4. Immediately enter the interactive chat loop: call `walkthrough_await_user` to listen for user questions, off-script tests, or step-failure reports.',
-  '5. When `status` is `"message"`: answer concisely via `walkthrough_reply` (using `browser_*` tools for off-script checks, `walkthrough_edit_plan` / `code_walkthrough_edit` to revise stops, or `diagram_update` to revise diagrams), then call `walkthrough_await_user` again.',
+  '5. When `status` is `"message"`: answer concisely via `walkthrough_reply` (Agent Chat renders Markdown—fenced code blocks, inline code, bullet/ordered lists, headings, blockquotes, bold/italic, and links—so format technical answers cleanly; use `browser_*` tools for off-script checks, `walkthrough_edit_plan` / `code_walkthrough_edit` to revise stops, or `diagram_update` to revise diagrams), then call `walkthrough_await_user` again.',
   '6. When `status` is `"still_waiting"`, call `walkthrough_await_user` again quietly. Exit the loop when `status` is `"idle_paused"` or `"ended"`.',
 ].join('\n');
 
@@ -365,7 +365,8 @@ export function createGlassboxMcpServer(deps: GlassboxMcpServerDeps): McpServer 
   server.registerTool(
     'walkthrough_reply',
     {
-      description: 'Post an agent reply message into the walkthrough chat panel.',
+      description:
+        'Post an agent reply message into the walkthrough chat panel. Agent Chat renders Markdown (fenced code blocks, inline code, bullet/ordered lists, headings, blockquotes, bold/italic, and links), so format technical answers cleanly.',
       inputSchema: {
         sessionId: z.string().min(1).optional(),
         message: z.string().min(1),

@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ChatMessage } from '../../core/types.js';
+import { ChatMarkdown } from './ChatMarkdown.js';
+import { useCopyFeedback } from './clipboard.js';
 
 export interface ChatPanelProps {
   messages: ChatMessage[];
@@ -18,6 +20,27 @@ const SENDER_LABELS: Record<ChatMessage['sender'], string> = {
 
 const MIN_COMPOSER_HEIGHT_PX = 34;
 const MAX_COMPOSER_HEIGHT_PX = 120;
+
+function ChatMessageBubble({ msg }: { msg: ChatMessage }) {
+  const { copied, copy } = useCopyFeedback();
+
+  return (
+    <div className={`gb-chat-bubble gb-chat-bubble--${msg.sender}`}>
+      <div className="gb-chat-bubble-header">
+        <span className="gb-chat-sender">{SENDER_LABELS[msg.sender]}</span>
+        <button
+          type="button"
+          className={`gb-chat-copy-btn${copied ? ' gb-chat-copy-btn--copied' : ''}`}
+          aria-label="Copy message"
+          onClick={() => void copy(msg.text)}
+        >
+          {copied ? 'Copied' : 'Copy'}
+        </button>
+      </div>
+      <ChatMarkdown text={msg.text} />
+    </div>
+  );
+}
 
 export function ChatPanel({
   messages,
@@ -118,12 +141,7 @@ export function ChatPanel({
             Ask a question about this step or request a plan edit.
           </div>
         ) : (
-          messages.map((msg) => (
-            <div key={msg.id} className={`gb-chat-bubble gb-chat-bubble--${msg.sender}`}>
-              <div className="gb-chat-sender">{SENDER_LABELS[msg.sender]}</div>
-              <div>{msg.text}</div>
-            </div>
-          ))
+          messages.map((msg) => <ChatMessageBubble key={msg.id} msg={msg} />)
         )}
       </div>
 
