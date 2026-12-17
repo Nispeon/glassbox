@@ -55,6 +55,10 @@ const api: GlassboxApi = {
 
   setBrowserBounds: (bounds: BrowserViewportBounds) =>
     ipcRenderer.invoke('glassbox:set-browser-bounds', bounds),
+
+  fetchLinkPreview: (url: string) => ipcRenderer.invoke('glassbox:fetch-link-preview', url),
+
+  openExternalUrl: (url: string) => ipcRenderer.invoke('glassbox:open-external-url', url),
 };
 
 contextBridge.exposeInMainWorld('glassbox', api);

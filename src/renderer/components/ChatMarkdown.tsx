@@ -3,6 +3,7 @@ import { useCopyFeedback } from './clipboard.js';
 
 export interface ChatMarkdownProps {
   text: string;
+  onLinkClick?: (url: string, label: string) => void;
 }
 
 type MarkdownBlock =
@@ -110,7 +111,12 @@ function findLinkEnd(text: string, openBracketIdx: number): {
   return { label, url, endIdx: closeParenIdx + 1 };
 }
 
-function renderInline(text: string, allowLinks: boolean, keyPrefix: string): ReactNode[] {
+function renderInline(
+  text: string,
+  allowLinks: boolean,
+  keyPrefix: string,
+  onLinkClick?: (url: string, label: string) => void,
+): ReactNode[] {
   const nodes: ReactNode[] = [];
   let textBuffer = '';
   let tokenIndex = 0;
@@ -155,13 +161,19 @@ function renderInline(text: string, allowLinks: boolean, keyPrefix: string): Rea
       if (linkMatch) {
         flushText();
         if (isSafeHttpUrl(linkMatch.url)) {
+          const safeUrl = linkMatch.url.trim();
           nodes.push(
             <a
               key={`${keyPrefix}-link-${tokenIndex++}`}
               className="gb-md-link"
-              href={linkMatch.url.trim()}
+              href={safeUrl}
               target="_blank"
               rel="noopener noreferrer"
+              onClick={(event) => {
+                if (!onLinkClick) return;
+                event.preventDefault();
+                onLinkClick(safeUrl, linkMatch.label);
+              }}
             >
               {renderInline(linkMatch.label, false, `${keyPrefix}-l${tokenIndex}`)}
             </a>,
@@ -183,7 +195,7 @@ function renderInline(text: string, allowLinks: boolean, keyPrefix: string): Rea
         const inner = text.slice(i + 2, closeBold);
         nodes.push(
           <strong key={`${keyPrefix}-b-${tokenIndex++}`}>
-            {renderInline(inner, allowLinks, `${keyPrefix}-b${tokenIndex}`)}
+            {renderInline(inner, allowLinks, `${keyPrefix}-b${tokenIndex}`, onLinkClick)}
           </strong>,
         );
         i = closeBold + 2;
@@ -199,7 +211,7 @@ function renderInline(text: string, allowLinks: boolean, keyPrefix: string): Rea
         const inner = text.slice(i + 1, closeItalic);
         nodes.push(
           <em key={`${keyPrefix}-em-${tokenIndex++}`}>
-            {renderInline(inner, allowLinks, `${keyPrefix}-em${tokenIndex}`)}
+            {renderInline(inner, allowLinks, `${keyPrefix}-em${tokenIndex}`, onLinkClick)}
           </em>,
         );
         i = closeItalic + 1;
@@ -220,7 +232,7 @@ function renderInline(text: string, allowLinks: boolean, keyPrefix: string): Rea
         const inner = text.slice(i + 1, closeItalic);
         nodes.push(
           <em key={`${keyPrefix}-em-${tokenIndex++}`}>
-            {renderInline(inner, allowLinks, `${keyPrefix}-em${tokenIndex}`)}
+            {renderInline(inner, allowLinks, `${keyPrefix}-em${tokenIndex}`, onLinkClick)}
           </em>,
         );
         i = closeItalic + 1;
@@ -359,7 +371,11 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
   );
 }
 
-function renderBlocks(blocks: MarkdownBlock[], keyPrefix: string): ReactNode[] {
+function renderBlocks(
+  blocks: MarkdownBlock[],
+  keyPrefix: string,
+  onLinkClick?: (url: string, label: string) => void,
+): ReactNode[] {
   return blocks.map((block, index) => {
     const key = `${keyPrefix}-${index}`;
     switch (block.type) {
@@ -369,14 +385,14 @@ function renderBlocks(blocks: MarkdownBlock[], keyPrefix: string): ReactNode[] {
       case 'heading':
         return (
           <div key={key} className={`gb-md-heading gb-md-h${block.level}`}>
-            {renderInline(block.text, true, key)}
+            {renderInline(block.text, true, key, onLinkClick)}
           </div>
         );
 
       case 'blockquote':
         return (
           <blockquote key={key} className="gb-md-quote">
-            {renderBlocks(block.blocks, `${key}-q`)}
+            {renderBlocks(block.blocks, `${key}-q`, onLinkClick)}
           </blockquote>
         );
 
@@ -389,7 +405,7 @@ function renderBlocks(blocks: MarkdownBlock[], keyPrefix: string): ReactNode[] {
           >
             {block.items.map((item, itemIdx) => (
               <li key={`${key}-li-${itemIdx}`} className="gb-md-li">
-                {renderInline(item, true, `${key}-li-${itemIdx}`)}
+                {renderInline(item, true, `${key}-li-${itemIdx}`, onLinkClick)}
               </li>
             ))}
           </ListTag>
@@ -402,7 +418,7 @@ function renderBlocks(blocks: MarkdownBlock[], keyPrefix: string): ReactNode[] {
             {block.lines.map((line, lineIdx) => (
               <Fragment key={`${key}-l-${lineIdx}`}>
                 {lineIdx > 0 ? <br /> : null}
-                {renderInline(line, true, `${key}-l-${lineIdx}`)}
+                {renderInline(line, true, `${key}-l-${lineIdx}`, onLinkClick)}
               </Fragment>
             ))}
           </p>
@@ -414,9 +430,9 @@ function renderBlocks(blocks: MarkdownBlock[], keyPrefix: string): ReactNode[] {
 /**
  * Pure-React, zero-dependency, strict XSS-safe Markdown renderer for chat messages.
  */
-export function ChatMarkdown({ text }: ChatMarkdownProps) {
+export function ChatMarkdown({ text, onLinkClick }: ChatMarkdownProps) {
   const normalized = text.replace(/\r\n?/g, '\n');
   const blocks = parseBlocks(normalized.split('\n'));
 
-  return <div className="gb-md">{renderBlocks(blocks, 'md')}</div>;
+  return <div className="gb-md">{renderBlocks(blocks, 'md', onLinkClick)}</div>;
 }

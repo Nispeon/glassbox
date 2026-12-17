@@ -3,6 +3,7 @@ import type { AgentConnectionState, ChatMessage, WalkthroughSessionState } from 
 import { ChatPanel } from './components/ChatPanel.js';
 import { CodeWalkthroughView } from './components/CodeWalkthroughView.js';
 import { GlassboxLogo } from './components/GlassboxLogo.js';
+import { LinkPreviewModal } from './components/LinkPreviewModal.js';
 import { StepInspector } from './components/StepInspector.js';
 import { TransportBar } from './components/TransportBar.js';
 import type { GlassboxApi } from './ipc-types.js';
@@ -42,6 +43,7 @@ export function App({ api, liveViewport }: AppProps) {
   const [diagramModalOpen, setDiagramModalOpen] = useState(false);
   const [viewMode, setViewMode] = useState<'live' | 'code'>('live');
   const [codeDrawerOpen, setCodeDrawerOpen] = useState(false);
+  const [linkPreview, setLinkPreview] = useState<{ url: string; label?: string } | null>(null);
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const lastSessionIdRef = useRef<string | null>(null);
@@ -52,6 +54,7 @@ export function App({ api, liveViewport }: AppProps) {
       lastSessionIdRef.current = null;
       setViewMode('live');
       setCodeDrawerOpen(false);
+      setLinkPreview(null);
       return;
     }
 
@@ -90,11 +93,16 @@ export function App({ api, liveViewport }: AppProps) {
     };
   }, [resolvedApi, applyIncomingSession]);
 
+  const handleChatLinkClick = useCallback((url: string, label: string) => {
+    setLinkPreview({ url, label });
+  }, []);
+
   const isLiveBrowserVisible =
     session !== null &&
     viewMode === 'live' &&
     session.viewingSnapshotIndex === null &&
-    !diagramModalOpen;
+    !diagramModalOpen &&
+    linkPreview === null;
 
   const syncBrowserBounds = useCallback(() => {
     if (!resolvedApi) return;
@@ -275,6 +283,7 @@ export function App({ api, liveViewport }: AppProps) {
               .postUserMessage(session.sessionId, text)
               .then((msg) => setSession((prev) => appendChatMessage(prev, msg)));
           }}
+          onLinkClick={handleChatLinkClick}
           onJumpToLiveStep={(stepId) => {
             const targetIndex = session.steps.findIndex((s) => s.spec.id === stepId);
             setViewMode('live');
@@ -463,6 +472,7 @@ export function App({ api, liveViewport }: AppProps) {
                 messages={session.chat}
                 disabled={session.agentState === 'ended'}
                 height={chatHeight}
+                onLinkClick={handleChatLinkClick}
                 onSendMessage={(text) => {
                   if (!resolvedApi) return;
                   void resolvedApi
@@ -478,6 +488,31 @@ export function App({ api, liveViewport }: AppProps) {
           )}
         </aside>
       </div>
+      ) : null}
+
+      {linkPreview ? (
+        <LinkPreviewModal
+          url={linkPreview.url}
+          {...(linkPreview.label ? { label: linkPreview.label } : {})}
+          {...(resolvedApi?.fetchLinkPreview
+            ? { onFetchPreview: (url) => resolvedApi.fetchLinkPreview!(url) }
+            : {})}
+          onOpenInGlassbox={(url) => {
+            setViewMode('live');
+            setUrlInput(url);
+            void resolvedApi?.navigateBrowser(url);
+            setLinkPreview(null);
+          }}
+          onOpenExternal={(url) => {
+            if (resolvedApi?.openExternalUrl) {
+              void resolvedApi.openExternalUrl(url);
+            } else if (typeof window !== 'undefined') {
+              window.open(url, '_blank', 'noopener,noreferrer');
+            }
+            setLinkPreview(null);
+          }}
+          onClose={() => setLinkPreview(null)}
+        />
       ) : null}
     </div>
   );

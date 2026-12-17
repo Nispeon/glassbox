@@ -2,8 +2,13 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ChatMessage, WalkthroughPlan, WalkthroughSessionState } from '../../src/core/types.js';
-import type { GlassboxApi } from '../../src/renderer/ipc-types.js';
+import type {
+  ChatMessage,
+  CodeWalkthroughPlan,
+  WalkthroughPlan,
+  WalkthroughSessionState,
+} from '../../src/core/types.js';
+import type { GlassboxApi, LinkPreviewData } from '../../src/renderer/ipc-types.js';
 import { App } from '../../src/renderer/App.js';
 
 function makePlan(): WalkthroughPlan {
@@ -66,6 +71,21 @@ function createFakeApi(session: WalkthroughSessionState): GlassboxApi {
     resetBrowserSession: vi.fn(async () => undefined),
     navigateBrowser: vi.fn(async () => undefined),
     setBrowserBounds: vi.fn(async () => undefined),
+    fetchLinkPreview: vi.fn(
+      async (url: string): Promise<LinkPreviewData> => ({
+        url,
+        hostname: new URL(url).hostname,
+        protocol: new URL(url).protocol as 'http:' | 'https:',
+        title: 'API Documentation — Acme Cloud',
+        description: 'Complete REST and WebSocket reference for Acme Cloud Checkout.',
+        siteName: 'Acme Docs',
+        imageUrl: 'https://example.com/og-cover.png',
+        faviconUrl: 'https://example.com/favicon.ico',
+        statusCode: 200,
+        fetched: true,
+      }),
+    ),
+    openExternalUrl: vi.fn(async () => undefined),
   };
 }
 
@@ -271,5 +291,156 @@ describe('Agent Chat Markdown & Copy', () => {
     const copyMsgBtn = await screen.findByRole('button', { name: 'Copy message' });
     await user.click(copyMsgBtn);
     expect(copyMsgBtn).toHaveTextContent('Copied');
+  });
+
+  it('opens Rich Link Preview modal on Markdown link click, hides live browser, and supports Open in Glassbox, Open externally, Copy link, and Escape', async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+
+    const targetUrl = 'https://example.com/docs?v=2';
+    const api = createFakeApi(
+      makeSession([
+        {
+          id: 'm-link-1',
+          sender: 'agent',
+          text: `Read the [API Reference](${targetUrl}) before testing.`,
+          timestamp: 1_700_000_000_500,
+        },
+      ]),
+    );
+
+    render(<App api={api} />);
+
+    const link = await screen.findByRole('link', { name: 'API Reference' });
+    await user.click(link);
+
+    const dialog = await screen.findByRole('dialog', { name: 'Link preview' });
+    expect(api.fetchLinkPreview).toHaveBeenCalledWith(targetUrl);
+    expect(api.setBrowserBounds).toHaveBeenLastCalledWith(
+      expect.objectContaining({ visible: false }),
+    );
+
+    expect(within(dialog).getByText('API Documentation — Acme Cloud')).toBeInTheDocument();
+    expect(
+      within(dialog).getByText('Complete REST and WebSocket reference for Acme Cloud Checkout.'),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText('example.com')).toBeInTheDocument();
+    expect(within(dialog).getByText(targetUrl)).toBeInTheDocument();
+
+    // Copy link inside modal
+    const copyLinkBtn = within(dialog).getByRole('button', { name: 'Copy link' });
+    await user.click(copyLinkBtn);
+    expect(writeText).toHaveBeenCalledWith(targetUrl);
+    expect(copyLinkBtn).toHaveTextContent('Copied');
+
+    // Escape closes the modal and restores live browser visibility
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'Link preview' })).not.toBeInTheDocument();
+    expect(api.setBrowserBounds).toHaveBeenLastCalledWith(
+      expect.objectContaining({ visible: true }),
+    );
+
+    // Re-open and test Open externally
+    await user.click(link);
+    const dialogForExternal = await screen.findByRole('dialog', { name: 'Link preview' });
+    await user.click(within(dialogForExternal).getByRole('button', { name: 'Open externally' }));
+    expect(api.openExternalUrl).toHaveBeenCalledWith(targetUrl);
+    expect(screen.queryByRole('dialog', { name: 'Link preview' })).not.toBeInTheDocument();
+
+    // Re-open and test Open in Glassbox
+    await user.click(link);
+    const dialogForGlassbox = await screen.findByRole('dialog', { name: 'Link preview' });
+    await user.click(within(dialogForGlassbox).getByRole('button', { name: 'Open in Glassbox' }));
+    expect(api.navigateBrowser).toHaveBeenCalledWith(targetUrl);
+    expect(screen.queryByRole('dialog', { name: 'Link preview' })).not.toBeInTheDocument();
+    expect(api.setBrowserBounds).toHaveBeenLastCalledWith(
+      expect.objectContaining({ visible: true }),
+    );
+  });
+
+  it('opens Link Preview modal from Code Walkthrough Diagram & Chat drawer and switches to Live on Open in Glassbox', async () => {
+    const user = userEvent.setup();
+    const targetUrl = 'https://example.com/pr/9';
+    const session = makeSession([
+      {
+        id: 'm-cw-link',
+        sender: 'agent',
+        text: `Inspect [PR #9 details](${targetUrl}) here.`,
+        timestamp: 1_700_000_000_600,
+      },
+    ]);
+    const codePlan: CodeWalkthroughPlan = {
+      title: 'Chat Link Code Walkthrough',
+      summary: 'Verifies link previews in Code Walkthrough chat drawer.',
+      stops: [
+        {
+          id: 'stop-1',
+          title: 'Link handler',
+          summary: 'Opens preview modal from chat.',
+          tag: 'normal',
+          hunks: [
+            {
+              file: 'src/renderer/App.tsx',
+            },
+          ],
+        },
+      ],
+    };
+    session.codeWalkthrough = {
+      plan: codePlan,
+      stops: [
+        {
+          id: 'stop-1',
+          title: 'Link handler',
+          summary: 'Opens preview modal from chat.',
+          tag: 'normal',
+          hunks: [
+            {
+              file: 'src/renderer/App.tsx',
+              status: 'modified',
+              source: 'inline',
+              hunks: [
+                {
+                  header: '@@ -1,1 +1,1 @@',
+                  oldStart: 1,
+                  oldLines: 1,
+                  newStart: 1,
+                  newLines: 1,
+                  lines: [{ type: 'context', content: 'const x = 1;', oldLine: 1, newLine: 1 }],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      uncoveredFiles: [],
+      coverage: { coveredFiles: 1, totalFiles: 1 },
+      reviewedStopIds: [],
+      selectedStopIndex: 0,
+    };
+
+    const api = createFakeApi(session);
+    render(<App api={api} />);
+
+    // Switch to Code Walkthrough and open Diagram & Chat drawer
+    await user.click(await screen.findByRole('tab', { name: 'Code Walkthrough' }));
+    await user.click(screen.getByRole('button', { name: 'Diagram & Chat' }));
+
+    const link = await screen.findByRole('link', { name: 'PR #9 details' });
+    await user.click(link);
+
+    const dialog = await screen.findByRole('dialog', { name: 'Link preview' });
+    expect(within(dialog).getByText(targetUrl)).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole('button', { name: 'Open in Glassbox' }));
+    expect(api.navigateBrowser).toHaveBeenCalledWith(targetUrl);
+    expect(screen.getByRole('tab', { name: 'Live Walkthrough' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
   });
 });

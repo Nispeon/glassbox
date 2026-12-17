@@ -1,4 +1,7 @@
 import type { ChatMessage, WalkthroughSessionState } from '../core/types.js';
+import type { LinkPreviewData } from '../main/link-preview.js';
+
+export type { LinkPreviewData };
 
 export interface BrowserViewportBounds {
   x: number;
@@ -39,6 +42,8 @@ export interface GlassboxApi {
   resetBrowserSession(): Promise<void>;
   navigateBrowser(url: string): Promise<void>;
   setBrowserBounds(bounds: BrowserViewportBounds): Promise<void>;
+  fetchLinkPreview?(url: string): Promise<LinkPreviewData>;
+  openExternalUrl?(url: string): Promise<void>;
 }
 
 declare global {

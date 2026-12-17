@@ -10,6 +10,7 @@ export interface ChatPanelProps {
   prefill?: { key: number; text: string } | null;
   onPrefillApplied?: (key: number) => void;
   onSendMessage: (text: string) => void | Promise<void>;
+  onLinkClick?: (url: string, label: string) => void;
 }
 
 const SENDER_LABELS: Record<ChatMessage['sender'], string> = {
@@ -21,7 +22,13 @@ const SENDER_LABELS: Record<ChatMessage['sender'], string> = {
 const MIN_COMPOSER_HEIGHT_PX = 34;
 const MAX_COMPOSER_HEIGHT_PX = 120;
 
-function ChatMessageBubble({ msg }: { msg: ChatMessage }) {
+function ChatMessageBubble({
+  msg,
+  onLinkClick,
+}: {
+  msg: ChatMessage;
+  onLinkClick?: (url: string, label: string) => void;
+}) {
   const { copied, copy } = useCopyFeedback();
 
   return (
@@ -37,7 +44,7 @@ function ChatMessageBubble({ msg }: { msg: ChatMessage }) {
           {copied ? 'Copied' : 'Copy'}
         </button>
       </div>
-      <ChatMarkdown text={msg.text} />
+      <ChatMarkdown text={msg.text} {...(onLinkClick ? { onLinkClick } : {})} />
     </div>
   );
 }
@@ -49,6 +56,7 @@ export function ChatPanel({
   prefill,
   onPrefillApplied,
   onSendMessage,
+  onLinkClick,
 }: ChatPanelProps) {
   const [draft, setDraft] = useState('');
   const [focusSeq, setFocusSeq] = useState(0);
@@ -141,7 +149,13 @@ export function ChatPanel({
             Ask a question about this step or request a plan edit.
           </div>
         ) : (
-          messages.map((msg) => <ChatMessageBubble key={msg.id} msg={msg} />)
+          messages.map((msg) => (
+            <ChatMessageBubble
+              key={msg.id}
+              msg={msg}
+              {...(onLinkClick ? { onLinkClick } : {})}
+            />
+          ))
         )}
       </div>
 

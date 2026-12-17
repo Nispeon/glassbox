@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain, session, WebContentsView } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, session, shell, WebContentsView } from 'electron';
 import {
   createBridgeServer,
   removeRuntimeConfig,
@@ -21,6 +21,7 @@ import type {
 } from '../renderer/ipc-types.js';
 import { createElectronCdpAdapter } from './electron-cdp-adapter.js';
 import { createLocalGitDiffProvider } from './git-diff-reader.js';
+import { fetchLinkPreview } from './link-preview.js';
 import { isTrustedLocalHost } from './trusted-hosts.js';
 
 function parseNonNegativeInt(raw: string | undefined, fallback: number): number {
@@ -85,6 +86,11 @@ async function createAppWindow(): Promise<void> {
       nodeIntegration: false,
       sandbox: false,
     },
+  });
+
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    void url;
+    return { action: 'deny' };
   });
 
   browserView = new WebContentsView({
@@ -237,6 +243,20 @@ function registerIpcHandlers(
   ipcMain.handle('glassbox:navigate-browser', (_e, url: string) => browser.goto(url));
   ipcMain.handle('glassbox:set-browser-bounds', (_e, bounds: BrowserViewportBounds) => {
     applyBrowserBounds(bounds);
+  });
+  ipcMain.handle('glassbox:fetch-link-preview', (_e, url: string) => fetchLinkPreview(url));
+  ipcMain.handle('glassbox:open-external-url', async (_e, rawUrl: string) => {
+    const trimmed = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+    if (!trimmed) {
+      throw new Error('External URL must not be empty.');
+    }
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error(
+        `Unsupported external URL protocol "${parsed.protocol}": only http: and https: are allowed.`,
+      );
+    }
+    await shell.openExternal(parsed.toString());
   });
 }
 
