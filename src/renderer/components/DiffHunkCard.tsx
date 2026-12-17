@@ -1,6 +1,11 @@
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { buildSideBySideRows } from '../../core/git-diff.js';
 import type { DiffFileStatus, DiffLine, ParsedDiffHunk, SideBySideRow } from '../../core/types.js';
+import {
+  detectLanguageFromFile,
+  tokenizeCodeLines,
+  type SyntaxToken,
+} from '../syntax/highlight-code.js';
 
 export type DiffLineSide = 'old' | 'new';
 
@@ -123,6 +128,71 @@ function formatLineRangeLabel(startLine: number, endLine: number): string {
   return startLine === endLine ? `L${startLine}` : `L${startLine}–L${endLine}`;
 }
 
+interface HunkTokenizedLines {
+  rows: SideBySideRow[];
+  splitLeftTokens: (SyntaxToken[] | null)[];
+  splitRightTokens: (SyntaxToken[] | null)[];
+  unifiedLineTokens: SyntaxToken[][];
+}
+
+function tokenizeHunk(hunk: ParsedDiffHunk, language: string | null): HunkTokenizedLines {
+  const rows = buildSideBySideRows(hunk.lines);
+
+  const oldContents: string[] = [];
+  const newContents: string[] = [];
+  for (const line of hunk.lines) {
+    if (line.type !== 'add') oldContents.push(line.content);
+    if (line.type !== 'del') newContents.push(line.content);
+  }
+
+  const oldStream = tokenizeCodeLines(oldContents, language);
+  const newStream = tokenizeCodeLines(newContents, language);
+
+  let oldCursor = 0;
+  let newCursor = 0;
+  const unifiedLineTokens: SyntaxToken[][] = hunk.lines.map((line) => {
+    if (line.type === 'del') {
+      return oldStream[oldCursor++] ?? [];
+    }
+    if (line.type === 'add') {
+      return newStream[newCursor++] ?? [];
+    }
+    oldCursor += 1;
+    return newStream[newCursor++] ?? [];
+  });
+
+  let splitOldCursor = 0;
+  let splitNewCursor = 0;
+  const splitLeftTokens: (SyntaxToken[] | null)[] = [];
+  const splitRightTokens: (SyntaxToken[] | null)[] = [];
+  for (const row of rows) {
+    splitLeftTokens.push(row.left.type !== 'empty' ? (oldStream[splitOldCursor++] ?? []) : null);
+    splitRightTokens.push(row.right.type !== 'empty' ? (newStream[splitNewCursor++] ?? []) : null);
+  }
+
+  return {
+    rows,
+    splitLeftTokens,
+    splitRightTokens,
+    unifiedLineTokens,
+  };
+}
+
+function renderSyntaxTokens(tokens: SyntaxToken[] | null | undefined, fallbackText: string) {
+  if (!tokens || tokens.length === 0) {
+    return fallbackText;
+  }
+  return tokens.map((token, idx) =>
+    token.category ? (
+      <span key={idx} className={`gb-syn-${token.category}`}>
+        {token.text}
+      </span>
+    ) : (
+      <Fragment key={idx}>{token.text}</Fragment>
+    ),
+  );
+}
+
 export function DiffHunkCard({
   file,
   oldFile,
@@ -148,6 +218,11 @@ export function DiffHunkCard({
 
   const selectable = Boolean(onAskAboutHunk);
   const displayFile = oldFile ? `${oldFile} → ${file}` : file;
+  const language = useMemo(() => detectLanguageFromFile(file), [file]);
+  const tokenizedHunks = useMemo(
+    () => hunks.map((hunk) => tokenizeHunk(hunk, language)),
+    [hunks, language],
+  );
   const hunksKey = hunks.map((h) => `${h.header}:${h.lines.length}`).join('|');
   const lineRange =
     startLine !== undefined || endLine !== undefined
@@ -396,7 +471,8 @@ export function DiffHunkCard({
         </div>
       ) : (
         hunks.map((hunk, hunkIdx) => {
-          const rows = mode === 'split' ? buildSideBySideRows(hunk.lines) : null;
+          const tokenized = tokenizedHunks[hunkIdx]!;
+          const rows = mode === 'split' ? tokenized.rows : null;
           const activeSelection = selection?.hunkIdx === hunkIdx ? selection : null;
           const resolvedSplit =
             mode === 'split' && rows && activeSelection
@@ -481,7 +557,12 @@ export function DiffHunkCard({
                               }
                               onMouseEnter={() => handleDragEnter(hunkIdx, 'old', rowIdx)}
                             >
-                              <span className="gb-diff-code-text">{row.left.content}</span>
+                              <span className="gb-diff-code-text">
+                                {renderSyntaxTokens(
+                                  tokenized.splitLeftTokens[rowIdx],
+                                  row.left.content,
+                                )}
+                              </span>
                             </td>
                             <td
                               className={`gb-diff-ln gb-diff-ln--${row.right.type}${
@@ -523,7 +604,12 @@ export function DiffHunkCard({
                               }
                               onMouseEnter={() => handleDragEnter(hunkIdx, 'new', rowIdx)}
                             >
-                              <span className="gb-diff-code-text">{row.right.content}</span>
+                              <span className="gb-diff-code-text">
+                                {renderSyntaxTokens(
+                                  tokenized.splitRightTokens[rowIdx],
+                                  row.right.content,
+                                )}
+                              </span>
                             </td>
                           </tr>
                           {resolvedSplit && resolvedSplit.barAfterRow === rowIdx ? (
@@ -621,7 +707,10 @@ export function DiffHunkCard({
                                 : undefined
                             }
                           >
-                            {line.content}
+                            {renderSyntaxTokens(
+                              tokenized.unifiedLineTokens[lineIdx],
+                              line.content,
+                            )}
                           </span>
                         </div>
                         {resolvedUnified && resolvedUnified.barAfterRow === lineIdx ? (

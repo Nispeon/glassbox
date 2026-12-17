@@ -24,6 +24,13 @@ await Promise.all([
   }),
   build({
     ...common,
+    entryPoints: ['src/preload/browser-nav.ts'],
+    outfile: 'dist/preload/browser-nav.cjs',
+    format: 'cjs',
+    external: ['electron'],
+  }),
+  build({
+    ...common,
     entryPoints: ['src/bridge/mcp-cli.ts'],
     outfile: 'dist/mcp/cli.mjs',
     format: 'esm',

@@ -1,7 +1,10 @@
+import type { BrowserNavigationState } from '../core/navigation-gestures.js';
 import type { ChatMessage, WalkthroughSessionState } from '../core/types.js';
 import type { LinkPreviewData } from '../main/link-preview.js';
 
 export type { LinkPreviewData };
+
+export type { BrowserNavigationState };
 
 export interface BrowserViewportBounds {
   x: number;
@@ -44,6 +47,11 @@ export interface GlassboxApi {
   setBrowserBounds(bounds: BrowserViewportBounds): Promise<void>;
   fetchLinkPreview?(url: string): Promise<LinkPreviewData>;
   openExternalUrl?(url: string): Promise<void>;
+  getBrowserNavigationState?(): Promise<BrowserNavigationState>;
+  onBrowserNavigationUpdate?(listener: (state: BrowserNavigationState) => void): () => void;
+  browserGoBack?(): Promise<void>;
+  browserGoForward?(): Promise<void>;
+  browserReload?(): Promise<void>;
 }
 
 declare global {

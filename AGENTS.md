@@ -38,6 +38,8 @@ npm test             # Full suite
 ## Security & Open-Source Hygiene
 
 - Never commit secrets, API keys, tokens, or personal filesystem paths.
-- Never push directly to `main`: all changes must go through a Pull Request.
+- Never push directly to `main` or `release-candidate`: all changes must go through a Pull Request.
+- All feature, fix, and docs PRs MUST target **`release-candidate`** (never `main` directly).
+- `main` is reserved for versioned releases promoted via a clean Release PR from `release-candidate` → `main` (which triggers GitHub Pages deployment).
 - Localhost bridge auth uses an ephemeral per-run random bearer token stored with `0600` permissions.
 - Local self-signed TLS trust in `src/main/trusted-hosts.ts` must remain restricted to loopback, RFC-reserved local dev TLDs (`*.localhost`, `*.test`, `*.local`, `*.invalid`), and explicit `GLASSBOX_TRUSTED_HOSTS` entries.

@@ -9,6 +9,7 @@ import type {
   WalkthroughSessionState,
 } from '../core/types.js';
 import type {
+  BrowserNavigationState,
   CodeWalkthroughExportFormat,
   CodeWalkthroughExportResult,
   GlassboxApi,
@@ -104,6 +105,28 @@ export function createWebDemoApi(opts: WebDemoApiOptions): WebDemoApi {
   const baseUrl = (opts.baseUrl ?? DEMO_BASE_URL).replace(/\/+$/, '');
   const replyDelayMs = opts.replyDelayMs ?? 280;
 
+  const navListeners = new Set<(state: BrowserNavigationState) => void>();
+  let navHistory: string[] = [];
+  let navHistoryIndex = -1;
+  let navIsLoading = false;
+  let suppressHistoryPush = false;
+
+  function getNavState(): BrowserNavigationState {
+    return {
+      url: navHistoryIndex >= 0 ? (navHistory[navHistoryIndex] ?? baseUrl) : '',
+      canGoBack: navHistoryIndex > 0,
+      canGoForward: navHistoryIndex >= 0 && navHistoryIndex < navHistory.length - 1,
+      isLoading: navIsLoading,
+    };
+  }
+
+  function emitNavState(): void {
+    const snapshot = getNavState();
+    for (const listener of navListeners) {
+      listener(snapshot);
+    }
+  }
+
   const browser = createIframeBrowserDriver({
     getIframe: opts.getIframe,
     baseUrl,
@@ -114,6 +137,16 @@ export function createWebDemoApi(opts: WebDemoApiOptions): WebDemoApi {
       : {}),
     ...(opts.fetchDelayMs !== undefined ? { fetchDelayMs: opts.fetchDelayMs } : {}),
     ...(opts.captureSettleMs !== undefined ? { captureSettleMs: opts.captureSettleMs } : {}),
+    onUrlChange(nextUrl) {
+      if (!suppressHistoryPush) {
+        if (navHistoryIndex < 0 || navHistory[navHistoryIndex] !== nextUrl) {
+          navHistory = navHistory.slice(0, navHistoryIndex + 1);
+          navHistory.push(nextUrl);
+          navHistoryIndex = navHistory.length - 1;
+        }
+      }
+      emitNavState();
+    },
   });
 
   const engine = createWalkthroughEngine({ browser });
@@ -311,11 +344,27 @@ export function createWebDemoApi(opts: WebDemoApiOptions): WebDemoApi {
     },
 
     async resetBrowserSession(): Promise<void> {
-      await browser.resetSession();
+      navHistory = [];
+      navHistoryIndex = -1;
+      navIsLoading = true;
+      emitNavState();
+      try {
+        await browser.resetSession();
+      } finally {
+        navIsLoading = false;
+        emitNavState();
+      }
     },
 
     async navigateBrowser(url: string): Promise<void> {
-      await browser.goto(url);
+      navIsLoading = true;
+      emitNavState();
+      try {
+        await browser.goto(url);
+      } finally {
+        navIsLoading = false;
+        emitNavState();
+      }
     },
 
     async setBrowserBounds(): Promise<void> {
@@ -347,6 +396,66 @@ export function createWebDemoApi(opts: WebDemoApiOptions): WebDemoApi {
       }
       if (typeof window !== 'undefined') {
         window.open(parsed.toString(), '_blank', 'noopener,noreferrer');
+      }
+    },
+
+    async getBrowserNavigationState(): Promise<BrowserNavigationState> {
+      return getNavState();
+    },
+
+    onBrowserNavigationUpdate(listener: (state: BrowserNavigationState) => void): () => void {
+      navListeners.add(listener);
+      return () => {
+        navListeners.delete(listener);
+      };
+    },
+
+    async browserGoBack(): Promise<void> {
+      if (navHistoryIndex <= 0) return;
+      navHistoryIndex -= 1;
+      const targetUrl = navHistory[navHistoryIndex] ?? `${baseUrl}/`;
+      navIsLoading = true;
+      suppressHistoryPush = true;
+      emitNavState();
+      try {
+        await browser.goto(targetUrl);
+      } finally {
+        suppressHistoryPush = false;
+        navIsLoading = false;
+        emitNavState();
+      }
+    },
+
+    async browserGoForward(): Promise<void> {
+      if (navHistoryIndex < 0 || navHistoryIndex >= navHistory.length - 1) return;
+      navHistoryIndex += 1;
+      const targetUrl = navHistory[navHistoryIndex] ?? `${baseUrl}/`;
+      navIsLoading = true;
+      suppressHistoryPush = true;
+      emitNavState();
+      try {
+        await browser.goto(targetUrl);
+      } finally {
+        suppressHistoryPush = false;
+        navIsLoading = false;
+        emitNavState();
+      }
+    },
+
+    async browserReload(): Promise<void> {
+      const targetUrl =
+        (navHistoryIndex >= 0 ? navHistory[navHistoryIndex] : undefined) ??
+        (await browser.getCurrentUrl()) ??
+        `${baseUrl}/`;
+      navIsLoading = true;
+      suppressHistoryPush = true;
+      emitNavState();
+      try {
+        await browser.goto(targetUrl);
+      } finally {
+        suppressHistoryPush = false;
+        navIsLoading = false;
+        emitNavState();
       }
     },
   };
