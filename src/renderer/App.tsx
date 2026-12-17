@@ -1,15 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  mapKeyInputToNavAction,
+  mapMouseButtonToNavAction,
+  type BrowserNavAction,
+} from '../core/navigation-gestures.js';
 import type { ChatMessage, WalkthroughSessionState } from '../core/types.js';
 import { ChatPanel } from './components/ChatPanel.js';
 import { CodeWalkthroughView } from './components/CodeWalkthroughView.js';
 import { getGuidedTourSteps } from './components/demo-tour-steps.js';
 import { GlassboxLogo } from './components/GlassboxLogo.js';
 import { GuidedTourOverlay } from './components/GuidedTourOverlay.js';
+import { LinkPreviewModal } from './components/LinkPreviewModal.js';
 import { StepInspector } from './components/StepInspector.js';
 import { TransportBar } from './components/TransportBar.js';
 import { I18nProvider, isSupportedLocale, useI18n } from './i18n/context.js';
 import { SUPPORTED_LOCALES } from './i18n/types.js';
-import type { GlassboxApi } from './ipc-types.js';
+import type { BrowserNavigationState, GlassboxApi } from './ipc-types.js';
 
 export interface AppProps {
   api?: GlassboxApi;
@@ -19,6 +25,12 @@ export interface AppProps {
   tourAutoAdvanceDelayMs?: number;
 }
 
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  return target.isContentEditable || Boolean(target.closest('[contenteditable="true"]'));
+}
 function appendChatMessage(
   session: WalkthroughSessionState | null,
   message: ChatMessage,
@@ -44,6 +56,12 @@ function AppInner({
   const resolvedApi = api ?? (typeof window !== 'undefined' ? window.glassbox : undefined);
   const [session, setSession] = useState<WalkthroughSessionState | null>(null);
   const [urlInput, setUrlInput] = useState('');
+  const [navState, setNavState] = useState<BrowserNavigationState>({
+    url: '',
+    canGoBack: false,
+    canGoForward: false,
+    isLoading: false,
+  });
   const [leftRatio, setLeftRatio] = useState(65);
   const [chatHeight, setChatHeight] = useState(250);
   const [diagramModalOpen, setDiagramModalOpen] = useState(false);
@@ -53,8 +71,11 @@ function AppInner({
   const [tourStepIndex, setTourStepIndex] = useState(0);
   const [tourRunStepExecuted, setTourRunStepExecuted] = useState(false);
   const [tourChatDualCutout, setTourChatDualCutout] = useState(false);
+  const [linkPreview, setLinkPreview] = useState<{ url: string; label?: string } | null>(null);
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const urlInputRef = useRef<HTMLInputElement | null>(null);
+  const isEditingUrlRef = useRef(false);
   const lastSessionIdRef = useRef<string | null>(null);
   const prevTourOpenRef = useRef(false);
   const tourRunStepBaselineRef = useRef<number | null>(null);
@@ -189,13 +210,16 @@ function AppInner({
         lastSessionIdRef.current = null;
         setViewMode('live');
         setCodeDrawerOpen(false);
+        setLinkPreview(null);
         if (hadSession && isTourOpen) {
           setTourOpen(false);
         }
         return;
       }
 
-      setUrlInput(nextState.liveUrl);
+      if (!isEditingUrlRef.current && document.activeElement !== urlInputRef.current) {
+        setUrlInput(nextState.liveUrl);
+      }
       const isNewSession = lastSessionIdRef.current !== nextState.sessionId;
       lastSessionIdRef.current = nextState.sessionId;
 
@@ -232,12 +256,96 @@ function AppInner({
     };
   }, [resolvedApi, applyIncomingSession]);
 
+  const handleChatLinkClick = useCallback((url: string, label: string) => {
+    setLinkPreview({ url, label });
+  }, []);
+
+  useEffect(() => {
+    if (!resolvedApi) return;
+    let mounted = true;
+
+    const handleNavUpdate = (nextNav: BrowserNavigationState) => {
+      if (!mounted) return;
+      setNavState(nextNav);
+      if (
+        nextNav.url &&
+        !isEditingUrlRef.current &&
+        document.activeElement !== urlInputRef.current
+      ) {
+        setUrlInput(nextNav.url);
+      }
+    };
+
+    if (resolvedApi.getBrowserNavigationState) {
+      void resolvedApi.getBrowserNavigationState().then(handleNavUpdate);
+    }
+
+    const unsubscribeNav = resolvedApi.onBrowserNavigationUpdate?.(handleNavUpdate);
+
+    return () => {
+      mounted = false;
+      unsubscribeNav?.();
+    };
+  }, [resolvedApi]);
+
+  const invokeNavAction = useCallback(
+    (action: BrowserNavAction) => {
+      if (!resolvedApi) return;
+      switch (action) {
+        case 'back':
+          void resolvedApi.browserGoBack?.();
+          break;
+        case 'forward':
+          void resolvedApi.browserGoForward?.();
+          break;
+        case 'reload':
+          void resolvedApi.browserReload?.();
+          break;
+      }
+    },
+    [resolvedApi],
+  );
+
+  useEffect(() => {
+    if (!resolvedApi || viewMode !== 'live') return;
+
+    const onMouseUp = (event: MouseEvent) => {
+      const action = mapMouseButtonToNavAction(event.button);
+      if (!action) return;
+      event.preventDefault();
+      invokeNavAction(action);
+    };
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (isEditableTarget(event.target)) return;
+      const action = mapKeyInputToNavAction({
+        key: event.key,
+        alt: event.altKey,
+        control: event.ctrlKey,
+        meta: event.metaKey,
+        shift: event.shiftKey,
+        isAutoRepeat: event.repeat,
+      });
+      if (!action) return;
+      event.preventDefault();
+      invokeNavAction(action);
+    };
+
+    window.addEventListener('mouseup', onMouseUp);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mouseup', onMouseUp);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [resolvedApi, viewMode, invokeNavAction]);
+
   const isLiveBrowserVisible =
     session !== null &&
     viewMode === 'live' &&
     session.viewingSnapshotIndex === null &&
+    !isTourOpen &&
     !diagramModalOpen &&
-    !isTourOpen;
+    !linkPreview;
 
   const tourPreviewStep = useMemo(() => {
     if (!session) return null;
@@ -351,17 +459,64 @@ function AppInner({
               const normalized = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(raw)
                 ? raw
                 : `http://${raw}`;
+              isEditingUrlRef.current = false;
               setUrlInput(normalized);
               void resolvedApi.navigateBrowser(normalized);
             }}
           >
+            <div
+              className="gb-nav-controls"
+              role="group"
+              aria-label={t.topBar.browserNavigationAriaLabel}
+            >
+              <button
+                type="button"
+                className="gb-btn gb-btn--sm gb-nav-btn"
+                aria-label={t.topBar.backButton}
+                title={t.topBar.backTitle}
+                disabled={!resolvedApi?.browserGoBack || !navState.canGoBack}
+                onClick={() => invokeNavAction('back')}
+              >
+                ←
+              </button>
+              <button
+                type="button"
+                className="gb-btn gb-btn--sm gb-nav-btn"
+                aria-label={t.topBar.forwardButton}
+                title={t.topBar.forwardTitle}
+                disabled={!resolvedApi?.browserGoForward || !navState.canGoForward}
+                onClick={() => invokeNavAction('forward')}
+              >
+                →
+              </button>
+              <button
+                type="button"
+                className="gb-btn gb-btn--sm gb-nav-btn"
+                aria-label={navState.isLoading ? t.topBar.stopLoadingButton : t.topBar.reloadButton}
+                title={navState.isLoading ? t.topBar.stopLoadingButton : t.topBar.reloadTitle}
+                disabled={!resolvedApi?.browserReload}
+                onClick={() => invokeNavAction('reload')}
+              >
+                {navState.isLoading ? '×' : '↻'}
+              </button>
+            </div>
             <input
+              ref={urlInputRef}
               type="text"
               aria-label={t.topBar.browserUrlAriaLabel}
               className="gb-url-input"
               placeholder="http://localhost:3000"
               value={urlInput}
-              onChange={(e) => setUrlInput(e.target.value)}
+              onFocus={() => {
+                isEditingUrlRef.current = true;
+              }}
+              onBlur={() => {
+                isEditingUrlRef.current = false;
+              }}
+              onChange={(e) => {
+                isEditingUrlRef.current = true;
+                setUrlInput(e.target.value);
+              }}
             />
             <button type="submit" className="gb-btn gb-btn--sm">
               {t.topBar.goButton}
@@ -472,6 +627,7 @@ function AppInner({
               .postUserMessage(session.sessionId, text)
               .then((msg) => setSession((prev) => appendChatMessage(prev, msg)));
           }}
+          onLinkClick={handleChatLinkClick}
           onJumpToLiveStep={(stepId) => {
             if (isTourOpen) {
               setTourOpen(false);
@@ -673,6 +829,12 @@ function AppInner({
                     .sendStepErrorToAgent(session.sessionId, stepIndex)
                     .then((msg) => setSession((prev) => appendChatMessage(prev, msg)));
                 }}
+                onClearStepError={(stepIndex) => {
+                  if (!resolvedApi) return;
+                  void resolvedApi
+                    .clearStepError(session.sessionId, stepIndex)
+                    .then((next) => setSession(next));
+                }}
               />
               <div
                 role="separator"
@@ -701,6 +863,7 @@ function AppInner({
                 disabled={session.agentState === 'ended'}
                 height={chatHeight}
                 dataTour="agent-chat"
+                onLinkClick={handleChatLinkClick}
                 onSendMessage={(text) => {
                   if (!resolvedApi) return;
                   if (isTourOpen && activeTourStep?.id === 'agent-chat') {
@@ -722,7 +885,13 @@ function AppInner({
       ) : null}
 
       <GuidedTourOverlay
-        open={isTourOpen && session !== null && session.agentState !== 'ended' && !diagramModalOpen}
+        open={
+          isTourOpen &&
+          session !== null &&
+          session.agentState !== 'ended' &&
+          !diagramModalOpen &&
+          !linkPreview
+        }
         steps={tourSteps}
         stepIndex={activeTourStepIndex}
         onStepIndexChange={setTourStepIndex}
@@ -742,6 +911,31 @@ function AppInner({
             .then((msg) => setSession((prev) => appendChatMessage(prev, msg)));
         }}
       />
+
+      {linkPreview ? (
+        <LinkPreviewModal
+          url={linkPreview.url}
+          {...(linkPreview.label ? { label: linkPreview.label } : {})}
+          {...(resolvedApi?.fetchLinkPreview
+            ? { onFetchPreview: (url) => resolvedApi.fetchLinkPreview!(url) }
+            : {})}
+          onOpenInGlassbox={(url) => {
+            setViewMode('live');
+            setUrlInput(url);
+            void resolvedApi?.navigateBrowser(url);
+            setLinkPreview(null);
+          }}
+          onOpenExternal={(url) => {
+            if (resolvedApi?.openExternalUrl) {
+              void resolvedApi.openExternalUrl(url);
+            } else if (typeof window !== 'undefined') {
+              window.open(url, '_blank', 'noopener,noreferrer');
+            }
+            setLinkPreview(null);
+          }}
+          onClose={() => setLinkPreview(null)}
+        />
+      ) : null}
     </div>
   );
 }

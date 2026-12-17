@@ -29,6 +29,14 @@ export interface TranslationCatalog {
     walkthroughViewAriaLabel: string;
     liveWalkthroughTab: string;
     codeWalkthroughTab: string;
+    browserNavigationAriaLabel: string;
+    backButton: string;
+    backTitle: string;
+    forwardButton: string;
+    forwardTitle: string;
+    reloadButton: string;
+    reloadTitle: string;
+    stopLoadingButton: string;
     browserUrlAriaLabel: string;
     goButton: string;
     guidedTourButton: string;
@@ -67,6 +75,7 @@ export interface TranslationCatalog {
     stepKicker: (current: number, total: number, isPreview: boolean) => string;
     stepExecutionFailed: string;
     sendErrorToAgentButton: string;
+    clearErrorButton: string;
     animatedFlowDiagramToggle: string;
     writtenExplanationToggle: string;
     noWrittenExplanation: string;
@@ -120,6 +129,35 @@ export interface TranslationCatalog {
     placeholderEnded: string;
     placeholderActive: string;
     sendButton: string;
+    copyMessageAriaLabel: string;
+    copyCodeAriaLabel: string;
+    copyButton: string;
+    copiedButton: string;
+  };
+  linkPreview: {
+    dialogAriaLabel: string;
+    closeAriaLabel: string;
+    fetchingPreview: string;
+    unavailableFallback: string;
+    noDescriptionFallback: string;
+    destinationUrlLabel: string;
+    openInGlassboxButton: string;
+    openExternallyButton: string;
+    copyLinkButton: string;
+    copiedButton: string;
+    closeButton: string;
+  };
+  diffTheme: {
+    syntaxThemeAriaLabel: string;
+    customizeColorsAriaLabel: string;
+    colorsButton: string;
+    customBadge: string;
+    dialogAriaLabel: string;
+    popoverSubtitle: string;
+    colorInputAriaLabel: (fieldLabel: string) => string;
+    hexInputAriaLabel: (fieldLabel: string) => string;
+    resetPresetButton: string;
+    closeButton: string;
   };
   codeWalkthrough: {
     tags: Record<Exclude<CodeWalkthroughTag, 'normal'>, string>;

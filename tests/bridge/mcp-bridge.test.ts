@@ -31,6 +31,7 @@ function createFakeBrowser() {
   const calls: Array<{ method: string; args: unknown[] }> = [];
   let currentUrl = 'http://localhost:3000/';
   let domSummary = '<main><h1>Welcome</h1></main>';
+  let nextActionError: Error | null = null;
   const bundle: BrowserCaptureBundle = {
     network: [],
     webSockets: [],
@@ -44,6 +45,11 @@ function createFakeBrowser() {
     },
     async performAction(action: StepAction, opts?: { spotlightLabel?: string }) {
       calls.push({ method: 'performAction', args: [action, opts] });
+      if (nextActionError) {
+        const err = nextActionError;
+        nextActionError = null;
+        throw err;
+      }
       if (action.type === 'goto') {
         currentUrl = action.url;
       }
@@ -86,6 +92,9 @@ function createFakeBrowser() {
     calls,
     setDomSummary(html: string) {
       domSummary = html;
+    },
+    failNextAction(err: Error) {
+      nextActionError = err;
     },
   };
 }
@@ -584,6 +593,50 @@ describe('mcp-server end-to-end over InMemoryTransport + localhost HTTP bridge',
     expect(engine.getState(sessionId).agentState).toBe('ended');
   });
 
+  it('clears a failed step error via walkthrough_clear_error across MCP and HTTP bridge', async () => {
+    const { client, engine, fakeBrowser } = await setupHarness();
+
+    const createResult = await client.callTool({
+      name: 'walkthrough_create',
+      arguments: { ...makePlan() },
+    });
+    const { sessionId } = parseToolJson<{ sessionId: string }>(
+      createResult as { content: Array<{ type: string; text?: string }> },
+    );
+
+    fakeBrowser.failNextAction(new Error('Button not clickable'));
+    await client.callTool({
+      name: 'walkthrough_run_next_step',
+      arguments: {},
+    });
+
+    const failedState = engine.getState(sessionId);
+    expect(failedState.steps[0]?.status).toBe('failed');
+    expect(failedState.steps[0]?.error).toBe('Button not clickable');
+
+    const clearResult = await client.callTool({
+      name: 'walkthrough_clear_error',
+      arguments: {},
+    });
+    const cleared = parseToolJson<{
+      stateSummary: {
+        currentStepIndex: number;
+        steps: Array<{ id: string; status: string; error?: string }>;
+      };
+    }>(clearResult as { content: Array<{ type: string; text?: string }> });
+
+    expect(cleared.stateSummary.currentStepIndex).toBe(0);
+    expect(cleared.stateSummary.steps[0]).toMatchObject({
+      id: 'step-open',
+      status: 'paused',
+    });
+    expect(cleared.stateSummary.steps[0]?.error).toBeUndefined();
+
+    const afterState = engine.getState(sessionId);
+    expect(afterState.steps[0]?.status).toBe('paused');
+    expect(afterState.steps[0]?.error).toBeUndefined();
+  });
+
   it('connects via createCliBridgeConnector, spawning once and waiting for bridge runtime-config + health', async () => {
     const runtimeDir = mkdtempSync(path.join(tmpdir(), 'glassbox-cli-test-'));
     cleanups.push(async () => {
@@ -762,8 +815,13 @@ describe('mcp-server end-to-end over InMemoryTransport + localhost HTTP bridge',
     expect(instructions).toContain('walkthrough_create');
     expect(instructions).toContain('walkthrough_await_user');
     expect(instructions).toContain('walkthrough_reply');
+    expect(instructions).toMatch(/Agent Chat renders Markdown/i);
     expect(instructions).toContain('code_walkthrough_create');
     expect(instructions).toContain('key-change');
+
+    const { tools } = await client.listTools();
+    const replyTool = tools.find((t) => t.name === 'walkthrough_reply');
+    expect(replyTool?.description).toMatch(/Markdown/i);
 
     const { prompts } = await client.listPrompts();
     expect(prompts.map((p) => p.name)).toContain('pr-walkthrough');

@@ -80,6 +80,12 @@ const ReplayBodySchema = z
   })
   .optional();
 
+const ClearErrorBodySchema = z
+  .object({
+    stepIndex: z.number().int().min(0).optional(),
+  })
+  .optional();
+
 const ReplyBodySchema = z.object({
   text: z.string().min(1),
 });
@@ -172,6 +178,7 @@ function classifyError(err: unknown): { statusCode: number; message: string } {
     message.includes('reorder_steps') ||
     message.includes('reorder_stops') ||
     message.includes('No next step') ||
+    message.includes('Cannot clear step error') ||
     message.includes('Invalid')
   ) {
     return { statusCode: 400, message };
@@ -327,6 +334,12 @@ export function createBridgeServer(deps: BridgeServerDeps): BridgeServer {
       if (method === 'POST' && subroute === 'replay') {
         const body = ReplayBodySchema.parse(await readJsonBody(req, true));
         sendJson(res, 200, await deps.engine.replayFromStart(sessionId, body));
+        return;
+      }
+
+      if (method === 'POST' && subroute === 'clear-error') {
+        const body = ClearErrorBodySchema.parse(await readJsonBody(req, true));
+        sendJson(res, 200, deps.engine.clearStepError(sessionId, body?.stepIndex));
         return;
       }
 

@@ -289,4 +289,70 @@ describe('GitHub Pages Web Demo', () => {
       }
     }
   });
+
+  it('tracks navigation history and supports Back, Forward, and Reload in the web demo API', async () => {
+    let iframeEl: HTMLIFrameElement | null = null;
+    const api = createWebDemoApi({
+      getIframe: () => iframeEl,
+      ...FAST_DEMO_OPTIONS,
+    });
+
+    const updates: Array<{ url: string; canGoBack: boolean; canGoForward: boolean }> = [];
+    const unsubscribe = api.onBrowserNavigationUpdate?.((state) => {
+      updates.push({
+        url: state.url,
+        canGoBack: state.canGoBack,
+        canGoForward: state.canGoForward,
+      });
+    });
+
+    render(
+      <App
+        api={api}
+        liveViewport={
+          <iframe
+            ref={(el) => {
+              iframeEl = el;
+            }}
+            title="Nav test iframe"
+          />
+        }
+      />,
+    );
+
+    await api.whenReady();
+    await api.navigateBrowser('https://checkout.acmecloud.demo/');
+    await api.navigateBrowser('https://checkout.acmecloud.demo/orders');
+
+    const state1 = await api.getBrowserNavigationState?.();
+    expect(state1).toEqual({
+      url: 'https://checkout.acmecloud.demo/orders',
+      canGoBack: true,
+      canGoForward: false,
+      isLoading: false,
+    });
+
+    await api.browserGoBack?.();
+    const state2 = await api.getBrowserNavigationState?.();
+    expect(state2).toEqual({
+      url: 'https://checkout.acmecloud.demo/',
+      canGoBack: false,
+      canGoForward: true,
+      isLoading: false,
+    });
+
+    await api.browserGoForward?.();
+    const state3 = await api.getBrowserNavigationState?.();
+    expect(state3?.url).toBe('https://checkout.acmecloud.demo/orders');
+    expect(state3?.canGoBack).toBe(true);
+    expect(state3?.canGoForward).toBe(false);
+
+    await api.browserReload?.();
+    const state4 = await api.getBrowserNavigationState?.();
+    expect(state4?.url).toBe('https://checkout.acmecloud.demo/orders');
+    expect(state4?.isLoading).toBe(false);
+    expect(updates.length).toBeGreaterThan(0);
+
+    unsubscribe?.();
+  });
 });

@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ChatMessage } from '../../core/types.js';
 import { useI18n } from '../i18n/context.js';
+import { ChatMarkdown } from './ChatMarkdown.js';
+import { useCopyFeedback } from './clipboard.js';
 
 export interface ChatPanelProps {
   messages: ChatMessage[];
@@ -10,10 +12,39 @@ export interface ChatPanelProps {
   prefill?: { key: number; text: string } | null;
   onPrefillApplied?: (key: number) => void;
   onSendMessage: (text: string) => void | Promise<void>;
+  onLinkClick?: (url: string, label: string) => void;
 }
 
 const MIN_COMPOSER_HEIGHT_PX = 34;
 const MAX_COMPOSER_HEIGHT_PX = 120;
+
+function ChatMessageBubble({
+  msg,
+  onLinkClick,
+}: {
+  msg: ChatMessage;
+  onLinkClick?: (url: string, label: string) => void;
+}) {
+  const { t } = useI18n();
+  const { copied, copy } = useCopyFeedback();
+
+  return (
+    <div className={`gb-chat-bubble gb-chat-bubble--${msg.sender}`}>
+      <div className="gb-chat-bubble-header">
+        <span className="gb-chat-sender">{t.chat.senders[msg.sender]}</span>
+        <button
+          type="button"
+          className={`gb-chat-copy-btn${copied ? ' gb-chat-copy-btn--copied' : ''}`}
+          aria-label={t.chat.copyMessageAriaLabel}
+          onClick={() => void copy(msg.text)}
+        >
+          {copied ? t.chat.copiedButton : t.chat.copyButton}
+        </button>
+      </div>
+      <ChatMarkdown text={msg.text} {...(onLinkClick ? { onLinkClick } : {})} />
+    </div>
+  );
+}
 
 export function ChatPanel({
   messages,
@@ -23,6 +54,7 @@ export function ChatPanel({
   prefill,
   onPrefillApplied,
   onSendMessage,
+  onLinkClick,
 }: ChatPanelProps) {
   const { t } = useI18n();
   const [draft, setDraft] = useState('');
@@ -118,10 +150,11 @@ export function ChatPanel({
           </div>
         ) : (
           messages.map((msg) => (
-            <div key={msg.id} className={`gb-chat-bubble gb-chat-bubble--${msg.sender}`}>
-              <div className="gb-chat-sender">{t.chat.senders[msg.sender]}</div>
-              <div>{msg.text}</div>
-            </div>
+            <ChatMessageBubble
+              key={msg.id}
+              msg={msg}
+              {...(onLinkClick ? { onLinkClick } : {})}
+            />
           ))
         )}
       </div>

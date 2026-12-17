@@ -4,7 +4,17 @@ import type { CodeWalkthroughTag, WalkthroughSessionState } from '../../core/typ
 import { useI18n } from '../i18n/context.js';
 import { ChatPanel } from './ChatPanel.js';
 import { DiffHunkCard, type DiffAskTarget } from './DiffHunkCard.js';
+import { DiffThemeControls } from './DiffThemeControls.js';
 import { FlowDiagram } from './FlowDiagram.js';
+import {
+  loadDiffSyntaxThemePreference,
+  paletteToCssVars,
+  resolvePalette,
+  saveDiffSyntaxThemePreference,
+  type DiffSyntaxThemePreference,
+  type SyntaxPaletteKey,
+  type SyntaxThemePresetId,
+} from '../syntax/themes.js';
 
 export interface CodeWalkthroughViewProps {
   session: WalkthroughSessionState;
@@ -18,6 +28,7 @@ export interface CodeWalkthroughViewProps {
   onExport: (format: 'markdown' | 'html') => void;
   onSendMessage: (text: string) => void;
   onJumpToLiveStep?: (stepId: string) => void;
+  onLinkClick?: (url: string, label: string) => void;
 }
 
 const TAG_CLASSES: Record<CodeWalkthroughTag, string | null> = {
@@ -50,6 +61,7 @@ export function CodeWalkthroughView({
   onExport,
   onSendMessage,
   onJumpToLiveStep,
+  onLinkClick,
 }: CodeWalkthroughViewProps) {
   const { t } = useI18n();
   const cw = session.codeWalkthrough;
@@ -58,7 +70,54 @@ export function CodeWalkthroughView({
   const [viewingUncovered, setViewingUncovered] = useState(false);
   const [chatPrefill, setChatPrefill] = useState<{ key: number; text: string } | null>(null);
   const [activeSelectionCardKey, setActiveSelectionCardKey] = useState<string | null>(null);
+  const [themePref, setThemePref] = useState<DiffSyntaxThemePreference>(() =>
+    loadDiffSyntaxThemePreference(),
+  );
   const prefillSeqRef = useRef(0);
+
+  const syntaxPalette = useMemo(
+    () => resolvePalette(themePref.presetId, themePref.overrides[themePref.presetId]),
+    [themePref],
+  );
+  const syntaxCssVars = useMemo(() => paletteToCssVars(syntaxPalette), [syntaxPalette]);
+
+  const updateThemePref = (
+    updater: (prev: DiffSyntaxThemePreference) => DiffSyntaxThemePreference,
+  ) => {
+    setThemePref((prev) => {
+      const next = updater(prev);
+      saveDiffSyntaxThemePreference(next);
+      return next;
+    });
+  };
+
+  const handleSelectThemePreset = (presetId: SyntaxThemePresetId) => {
+    updateThemePref((prev) => ({ ...prev, presetId }));
+  };
+
+  const handleChangeSyntaxColor = (key: SyntaxPaletteKey, hex: string) => {
+    updateThemePref((prev) => ({
+      ...prev,
+      overrides: {
+        ...prev.overrides,
+        [prev.presetId]: {
+          ...prev.overrides[prev.presetId],
+          [key]: hex,
+        },
+      },
+    }));
+  };
+
+  const handleResetThemePreset = () => {
+    updateThemePref((prev) => {
+      const nextOverrides = { ...prev.overrides };
+      delete nextOverrides[prev.presetId];
+      return {
+        ...prev,
+        overrides: nextOverrides,
+      };
+    });
+  };
 
   const stops = cw?.stops ?? [];
   const selectedIndex = cw ? Math.min(Math.max(0, cw.selectedStopIndex), Math.max(0, stops.length - 1)) : 0;
@@ -166,7 +225,7 @@ export function CodeWalkthroughView({
     : Boolean(activeStop && activeStop.hunks.length > 0);
 
   return (
-    <div className="gb-cw-shell">
+    <div className="gb-cw-shell" style={syntaxCssVars}>
       {!railCollapsed ? (
         <aside
           className="gb-cw-rail"
@@ -315,6 +374,13 @@ export function CodeWalkthroughView({
                     {t.codeWalkthrough.unifiedButton}
                   </button>
                 </div>
+                <DiffThemeControls
+                  preference={themePref}
+                  palette={syntaxPalette}
+                  onSelectPreset={handleSelectThemePreset}
+                  onChangeColor={handleChangeSyntaxColor}
+                  onResetPreset={handleResetThemePreset}
+                />
                 <button
                   type="button"
                   className="gb-btn gb-btn--sm"
@@ -403,6 +469,13 @@ export function CodeWalkthroughView({
                     {t.codeWalkthrough.unifiedButton}
                   </button>
                 </div>
+                <DiffThemeControls
+                  preference={themePref}
+                  palette={syntaxPalette}
+                  onSelectPreset={handleSelectThemePreset}
+                  onChangeColor={handleChangeSyntaxColor}
+                  onResetPreset={handleResetThemePreset}
+                />
                 <button
                   type="button"
                   className="gb-btn gb-btn--sm"
@@ -486,6 +559,7 @@ export function CodeWalkthroughView({
                 setChatPrefill((prev) => (prev?.key === key ? null : prev))
               }
               onSendMessage={onSendMessage}
+              {...(onLinkClick ? { onLinkClick } : {})}
             />
           </div>
         </aside>
