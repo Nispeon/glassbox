@@ -1,4 +1,5 @@
 import { Fragment, type ReactNode } from 'react';
+import { useI18n } from '../i18n/context.js';
 import { useCopyFeedback } from './clipboard.js';
 
 export interface ChatMarkdownProps {
@@ -349,6 +350,7 @@ function parseBlocks(lines: string[], depth = 0): MarkdownBlock[] {
 }
 
 function CodeBlock({ lang, code }: { lang: string; code: string }) {
+  const { t } = useI18n();
   const { copied, copy } = useCopyFeedback();
 
   return (
@@ -358,10 +360,10 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
         <button
           type="button"
           className={`gb-md-codeblock-copy${copied ? ' gb-md-codeblock-copy--copied' : ''}`}
-          aria-label="Copy code"
+          aria-label={t.chat.copyCodeAriaLabel}
           onClick={() => void copy(code)}
         >
-          {copied ? 'Copied' : 'Copy'}
+          {copied ? t.chat.copiedButton : t.chat.copyButton}
         </button>
       </div>
       <pre className="gb-md-pre">

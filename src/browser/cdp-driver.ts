@@ -1063,7 +1063,7 @@ export function createCdpBrowserDriver(
           format: 'png',
         })
         .catch(() => undefined),
-      2500,
+      1200,
     );
     if (res?.data) {
       return `data:image/png;base64,${res.data}`;

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useI18n } from '../i18n/context.js';
 import type { LinkPreviewData } from '../ipc-types.js';
 import { isSafeHttpUrl } from './ChatMarkdown.js';
 import { useCopyFeedback } from './clipboard.js';
@@ -42,6 +43,7 @@ export function LinkPreviewModal({
   onOpenExternal,
   onClose,
 }: LinkPreviewModalProps) {
+  const { t } = useI18n();
   const fallback = useMemo(() => parseFallbackUrlMeta(url), [url]);
   const hasFetcher = Boolean(onFetchPreview);
   const onFetchPreviewRef = useRef(onFetchPreview);
@@ -119,7 +121,7 @@ export function LinkPreviewModal({
       className="gb-modal-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="Link preview"
+      aria-label={t.linkPreview.dialogAriaLabel}
       onClick={(event) => {
         if (event.target === event.currentTarget) {
           onClose();
@@ -154,7 +156,7 @@ export function LinkPreviewModal({
           <button
             type="button"
             className="gb-link-preview-close"
-            aria-label="Close link preview"
+            aria-label={t.linkPreview.closeAriaLabel}
             onClick={onClose}
           >
             ×
@@ -176,7 +178,7 @@ export function LinkPreviewModal({
 
           {loading ? (
             <div className="gb-link-preview-loading" role="status">
-              Fetching preview…
+              {t.linkPreview.fetchingPreview}
             </div>
           ) : null}
 
@@ -187,13 +189,13 @@ export function LinkPreviewModal({
           ) : !loading ? (
             <p className="gb-link-preview-fallback">
               {preview && !preview.fetched
-                ? 'Live metadata preview unavailable for this URL. Inspect the full destination below before opening.'
-                : 'No preview description provided for this page.'}
+                ? t.linkPreview.unavailableFallback
+                : t.linkPreview.noDescriptionFallback}
             </p>
           ) : null}
 
           <div className="gb-link-preview-url-box">
-            <span className="gb-link-preview-url-label">Destination URL</span>
+            <span className="gb-link-preview-url-label">{t.linkPreview.destinationUrlLabel}</span>
             <code className="gb-link-preview-url-code">{displayUrl}</code>
           </div>
         </div>
@@ -204,25 +206,25 @@ export function LinkPreviewModal({
             className="gb-btn gb-btn--primary"
             onClick={() => onOpenInGlassbox(displayUrl)}
           >
-            Open in Glassbox
+            {t.linkPreview.openInGlassboxButton}
           </button>
           <button
             type="button"
             className="gb-btn"
             onClick={() => onOpenExternal(displayUrl)}
           >
-            Open externally
+            {t.linkPreview.openExternallyButton}
           </button>
           <button
             type="button"
             className={`gb-btn${copied ? ' gb-link-preview-copy--copied' : ''}`}
             onClick={() => void copy(displayUrl)}
           >
-            {copied ? 'Copied' : 'Copy link'}
+            {copied ? t.linkPreview.copiedButton : t.linkPreview.copyLinkButton}
           </button>
           <div className="gb-link-preview-actions-spacer" />
           <button type="button" className="gb-btn" onClick={onClose}>
-            Close
+            {t.linkPreview.closeButton}
           </button>
         </div>
       </div>
