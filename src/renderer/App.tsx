@@ -1,11 +1,17 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  mapKeyInputToNavAction,
+  mapMouseButtonToNavAction,
+  type BrowserNavAction,
+} from '../core/navigation-gestures.js';
 import type { AgentConnectionState, ChatMessage, WalkthroughSessionState } from '../core/types.js';
 import { ChatPanel } from './components/ChatPanel.js';
 import { CodeWalkthroughView } from './components/CodeWalkthroughView.js';
 import { GlassboxLogo } from './components/GlassboxLogo.js';
+import { LinkPreviewModal } from './components/LinkPreviewModal.js';
 import { StepInspector } from './components/StepInspector.js';
 import { TransportBar } from './components/TransportBar.js';
-import type { GlassboxApi } from './ipc-types.js';
+import type { BrowserNavigationState, GlassboxApi } from './ipc-types.js';
 
 export interface AppProps {
   api?: GlassboxApi;
@@ -18,6 +24,13 @@ const AGENT_STATUS_LABELS: Record<AgentConnectionState, string> = {
   paused: 'Paused',
   ended: 'Ended',
 };
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  return target.isContentEditable || Boolean(target.closest('[contenteditable="true"]'));
+}
 
 function appendChatMessage(
   session: WalkthroughSessionState | null,
@@ -37,13 +50,22 @@ export function App({ api, liveViewport }: AppProps) {
   const resolvedApi = api ?? (typeof window !== 'undefined' ? window.glassbox : undefined);
   const [session, setSession] = useState<WalkthroughSessionState | null>(null);
   const [urlInput, setUrlInput] = useState('');
+  const [navState, setNavState] = useState<BrowserNavigationState>({
+    url: '',
+    canGoBack: false,
+    canGoForward: false,
+    isLoading: false,
+  });
   const [leftRatio, setLeftRatio] = useState(65);
   const [chatHeight, setChatHeight] = useState(250);
   const [diagramModalOpen, setDiagramModalOpen] = useState(false);
   const [viewMode, setViewMode] = useState<'live' | 'code'>('live');
   const [codeDrawerOpen, setCodeDrawerOpen] = useState(false);
+  const [linkPreview, setLinkPreview] = useState<{ url: string; label?: string } | null>(null);
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const urlInputRef = useRef<HTMLInputElement | null>(null);
+  const isEditingUrlRef = useRef(false);
   const lastSessionIdRef = useRef<string | null>(null);
 
   const applyIncomingSession = useCallback((nextState: WalkthroughSessionState | null) => {
@@ -52,10 +74,13 @@ export function App({ api, liveViewport }: AppProps) {
       lastSessionIdRef.current = null;
       setViewMode('live');
       setCodeDrawerOpen(false);
+      setLinkPreview(null);
       return;
     }
 
-    setUrlInput(nextState.liveUrl);
+    if (!isEditingUrlRef.current && document.activeElement !== urlInputRef.current) {
+      setUrlInput(nextState.liveUrl);
+    }
     const isNewSession = lastSessionIdRef.current !== nextState.sessionId;
     lastSessionIdRef.current = nextState.sessionId;
 
@@ -90,11 +115,95 @@ export function App({ api, liveViewport }: AppProps) {
     };
   }, [resolvedApi, applyIncomingSession]);
 
+  const handleChatLinkClick = useCallback((url: string, label: string) => {
+    setLinkPreview({ url, label });
+  }, []);
+
+  useEffect(() => {
+    if (!resolvedApi) return;
+    let mounted = true;
+
+    const handleNavUpdate = (nextNav: BrowserNavigationState) => {
+      if (!mounted) return;
+      setNavState(nextNav);
+      if (
+        nextNav.url &&
+        !isEditingUrlRef.current &&
+        document.activeElement !== urlInputRef.current
+      ) {
+        setUrlInput(nextNav.url);
+      }
+    };
+
+    if (resolvedApi.getBrowserNavigationState) {
+      void resolvedApi.getBrowserNavigationState().then(handleNavUpdate);
+    }
+
+    const unsubscribeNav = resolvedApi.onBrowserNavigationUpdate?.(handleNavUpdate);
+
+    return () => {
+      mounted = false;
+      unsubscribeNav?.();
+    };
+  }, [resolvedApi]);
+
+  const invokeNavAction = useCallback(
+    (action: BrowserNavAction) => {
+      if (!resolvedApi) return;
+      switch (action) {
+        case 'back':
+          void resolvedApi.browserGoBack?.();
+          break;
+        case 'forward':
+          void resolvedApi.browserGoForward?.();
+          break;
+        case 'reload':
+          void resolvedApi.browserReload?.();
+          break;
+      }
+    },
+    [resolvedApi],
+  );
+
+  useEffect(() => {
+    if (!resolvedApi || viewMode !== 'live') return;
+
+    const onMouseUp = (event: MouseEvent) => {
+      const action = mapMouseButtonToNavAction(event.button);
+      if (!action) return;
+      event.preventDefault();
+      invokeNavAction(action);
+    };
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (isEditableTarget(event.target)) return;
+      const action = mapKeyInputToNavAction({
+        key: event.key,
+        alt: event.altKey,
+        control: event.ctrlKey,
+        meta: event.metaKey,
+        shift: event.shiftKey,
+        isAutoRepeat: event.repeat,
+      });
+      if (!action) return;
+      event.preventDefault();
+      invokeNavAction(action);
+    };
+
+    window.addEventListener('mouseup', onMouseUp);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mouseup', onMouseUp);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [resolvedApi, viewMode, invokeNavAction]);
+
   const isLiveBrowserVisible =
     session !== null &&
     viewMode === 'live' &&
     session.viewingSnapshotIndex === null &&
-    !diagramModalOpen;
+    !diagramModalOpen &&
+    linkPreview === null;
 
   const syncBrowserBounds = useCallback(() => {
     if (!resolvedApi) return;
@@ -183,17 +292,60 @@ export function App({ api, liveViewport }: AppProps) {
               const normalized = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(raw)
                 ? raw
                 : `http://${raw}`;
+              isEditingUrlRef.current = false;
               setUrlInput(normalized);
               void resolvedApi.navigateBrowser(normalized);
             }}
           >
+            <div className="gb-nav-controls" role="group" aria-label="Browser navigation">
+              <button
+                type="button"
+                className="gb-btn gb-btn--sm gb-nav-btn"
+                aria-label="Back"
+                title="Back (Alt+Left)"
+                disabled={!resolvedApi?.browserGoBack || !navState.canGoBack}
+                onClick={() => invokeNavAction('back')}
+              >
+                ←
+              </button>
+              <button
+                type="button"
+                className="gb-btn gb-btn--sm gb-nav-btn"
+                aria-label="Forward"
+                title="Forward (Alt+Right)"
+                disabled={!resolvedApi?.browserGoForward || !navState.canGoForward}
+                onClick={() => invokeNavAction('forward')}
+              >
+                →
+              </button>
+              <button
+                type="button"
+                className="gb-btn gb-btn--sm gb-nav-btn"
+                aria-label={navState.isLoading ? 'Stop loading' : 'Reload'}
+                title={navState.isLoading ? 'Stop loading' : 'Reload (Ctrl+R)'}
+                disabled={!resolvedApi?.browserReload}
+                onClick={() => invokeNavAction('reload')}
+              >
+                {navState.isLoading ? '×' : '↻'}
+              </button>
+            </div>
             <input
+              ref={urlInputRef}
               type="text"
               aria-label="Browser URL"
               className="gb-url-input"
               placeholder="http://localhost:3000"
               value={urlInput}
-              onChange={(e) => setUrlInput(e.target.value)}
+              onFocus={() => {
+                isEditingUrlRef.current = true;
+              }}
+              onBlur={() => {
+                isEditingUrlRef.current = false;
+              }}
+              onChange={(e) => {
+                isEditingUrlRef.current = true;
+                setUrlInput(e.target.value);
+              }}
             />
             <button type="submit" className="gb-btn gb-btn--sm">
               Go
@@ -275,6 +427,7 @@ export function App({ api, liveViewport }: AppProps) {
               .postUserMessage(session.sessionId, text)
               .then((msg) => setSession((prev) => appendChatMessage(prev, msg)));
           }}
+          onLinkClick={handleChatLinkClick}
           onJumpToLiveStep={(stepId) => {
             const targetIndex = session.steps.findIndex((s) => s.spec.id === stepId);
             setViewMode('live');
@@ -469,6 +622,7 @@ export function App({ api, liveViewport }: AppProps) {
                 messages={session.chat}
                 disabled={session.agentState === 'ended'}
                 height={chatHeight}
+                onLinkClick={handleChatLinkClick}
                 onSendMessage={(text) => {
                   if (!resolvedApi) return;
                   void resolvedApi
@@ -484,6 +638,31 @@ export function App({ api, liveViewport }: AppProps) {
           )}
         </aside>
       </div>
+      ) : null}
+
+      {linkPreview ? (
+        <LinkPreviewModal
+          url={linkPreview.url}
+          {...(linkPreview.label ? { label: linkPreview.label } : {})}
+          {...(resolvedApi?.fetchLinkPreview
+            ? { onFetchPreview: (url) => resolvedApi.fetchLinkPreview!(url) }
+            : {})}
+          onOpenInGlassbox={(url) => {
+            setViewMode('live');
+            setUrlInput(url);
+            void resolvedApi?.navigateBrowser(url);
+            setLinkPreview(null);
+          }}
+          onOpenExternal={(url) => {
+            if (resolvedApi?.openExternalUrl) {
+              void resolvedApi.openExternalUrl(url);
+            } else if (typeof window !== 'undefined') {
+              window.open(url, '_blank', 'noopener,noreferrer');
+            }
+            setLinkPreview(null);
+          }}
+          onClose={() => setLinkPreview(null)}
+        />
       ) : null}
     </div>
   );

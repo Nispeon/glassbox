@@ -295,6 +295,14 @@ function createStatefulFakeApi(initialSession: WalkthroughSessionState) {
   return { api };
 }
 
+function getDiffCodeLine(expectedText: string): HTMLElement {
+  return screen.getByText(
+    (_, element) =>
+      Boolean(element?.classList.contains('gb-diff-code-text')) &&
+      element?.textContent?.trim() === expectedText.trim(),
+  );
+}
+
 describe('Code Walkthrough full-window UI', () => {
   it('auto-switches to Code Walkthrough for standalone sessions and keeps native browser hidden', async () => {
     const { api } = createStatefulFakeApi(makeStandaloneCodeSession());
@@ -329,7 +337,7 @@ describe('Code Walkthrough full-window UI', () => {
     expect(diffTable).toBeInTheDocument();
     const firstDataRow = within(diffTable).getAllByRole('row')[0]!;
     expect(within(firstDataRow).getAllByRole('cell')).toHaveLength(4);
-    expect(screen.getByText('throw new AuthError("Missing");')).toBeInTheDocument();
+    expect(getDiffCodeLine('throw new AuthError("Missing");')).toBeInTheDocument();
 
     // Right Diagram & Chat drawer is collapsed by default
     expect(screen.queryByLabelText('Agent chat')).not.toBeInTheDocument();
@@ -346,7 +354,7 @@ describe('Code Walkthrough full-window UI', () => {
     await user.click(screen.getByRole('button', { name: /^unified$/i }));
     expect(screen.queryByRole('table', { name: /src\/auth\.ts/i })).not.toBeInTheDocument();
     expect(screen.getByTestId('unified-diff-view')).toBeInTheDocument();
-    expect(screen.getByText('throw new AuthError("Missing");')).toBeInTheDocument();
+    expect(getDiffCodeLine('throw new AuthError("Missing");')).toBeInTheDocument();
 
     // Switch back to Side-by-side
     await user.click(screen.getByRole('button', { name: /side-by-side/i }));
@@ -358,7 +366,7 @@ describe('Code Walkthrough full-window UI', () => {
       screen.getByRole('heading', { name: /other \/ mechanical changes/i }),
     ).toBeInTheDocument();
     expect(screen.getByText('package-lock.json')).toBeInTheDocument();
-    expect(screen.getByText('"version": "1.0.1"')).toBeInTheDocument();
+    expect(getDiffCodeLine('"version": "1.0.1"')).toBeInTheDocument();
   });
 
   it('supports stop selection, Mark as read checkboxes, Export Markdown/HTML, and keyboard shortcuts', async () => {
@@ -516,7 +524,7 @@ describe('Code Walkthrough full-window UI', () => {
     expect(screen.queryByRole('region', { name: /selected diff lines/i })).not.toBeInTheDocument();
 
     // 4. Clicking directly on a code line also selects it when no text is highlighted
-    await user.click(screen.getByText('throw new AuthError("Missing");'));
+    await user.click(getDiffCodeLine('throw new AuthError("Missing");'));
     expect(
       within(screen.getByRole('region', { name: /selected diff lines/i })).getByText(
         /src\/auth\.ts:L11\b/,

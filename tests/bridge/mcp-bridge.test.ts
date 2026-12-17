@@ -815,8 +815,13 @@ describe('mcp-server end-to-end over InMemoryTransport + localhost HTTP bridge',
     expect(instructions).toContain('walkthrough_create');
     expect(instructions).toContain('walkthrough_await_user');
     expect(instructions).toContain('walkthrough_reply');
+    expect(instructions).toMatch(/Agent Chat renders Markdown/i);
     expect(instructions).toContain('code_walkthrough_create');
     expect(instructions).toContain('key-change');
+
+    const { tools } = await client.listTools();
+    const replyTool = tools.find((t) => t.name === 'walkthrough_reply');
+    expect(replyTool?.description).toMatch(/Markdown/i);
 
     const { prompts } = await client.listPrompts();
     expect(prompts.map((p) => p.name)).toContain('pr-walkthrough');

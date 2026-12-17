@@ -19,3 +19,17 @@ export {
   type WalkthroughEngine,
   type WalkthroughEngineDeps,
 } from './engine.js';
+export {
+  createTrackpadSwipeTracker,
+  mapAppCommandToNavAction,
+  mapKeyInputToNavAction,
+  mapMouseButtonToNavAction,
+  type BrowserNavAction,
+  type BrowserNavigationState,
+  type KeyInputLike,
+  type TrackpadSwipeIndicator,
+  type TrackpadSwipeResult,
+  type TrackpadSwipeTracker,
+  type TrackpadSwipeTrackerOptions,
+  type TrackpadWheelSample,
+} from './navigation-gestures.js';
