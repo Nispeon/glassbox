@@ -13,6 +13,7 @@ import type {
   CodeWalkthroughExportFormat,
   CodeWalkthroughExportResult,
   GlassboxApi,
+  LinkPreviewData,
 } from '../renderer/ipc-types.js';
 import {
   buildWebDemoCodePlan,
@@ -368,6 +369,34 @@ export function createWebDemoApi(opts: WebDemoApiOptions): WebDemoApi {
 
     async setBrowserBounds(): Promise<void> {
       // No-op in web demo; the iframe lives inside the React viewport container.
+    },
+
+    async fetchLinkPreview(rawUrl: string): Promise<LinkPreviewData> {
+      const parsed = new URL(rawUrl.trim());
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        throw new Error(
+          `Unsupported URL protocol "${parsed.protocol}": only http: and https: are allowed.`,
+        );
+      }
+      return {
+        url: parsed.toString(),
+        hostname: parsed.hostname,
+        protocol: parsed.protocol,
+        title: parsed.hostname,
+        fetched: false,
+      };
+    },
+
+    async openExternalUrl(rawUrl: string): Promise<void> {
+      const parsed = new URL(rawUrl.trim());
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        throw new Error(
+          `Unsupported external URL protocol "${parsed.protocol}": only http: and https: are allowed.`,
+        );
+      }
+      if (typeof window !== 'undefined') {
+        window.open(parsed.toString(), '_blank', 'noopener,noreferrer');
+      }
     },
 
     async getBrowserNavigationState(): Promise<BrowserNavigationState> {

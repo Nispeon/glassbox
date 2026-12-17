@@ -26,6 +26,7 @@ export interface CodeWalkthroughViewProps {
   onExport: (format: 'markdown' | 'html') => void;
   onSendMessage: (text: string) => void;
   onJumpToLiveStep?: (stepId: string) => void;
+  onLinkClick?: (url: string, label: string) => void;
 }
 
 const TAG_BADGES: Record<CodeWalkthroughTag, { label: string; className: string } | null> = {
@@ -57,6 +58,7 @@ export function CodeWalkthroughView({
   onExport,
   onSendMessage,
   onJumpToLiveStep,
+  onLinkClick,
 }: CodeWalkthroughViewProps) {
   const cw = session.codeWalkthrough;
   const [railCollapsed, setRailCollapsed] = useState(false);
@@ -540,6 +542,7 @@ export function CodeWalkthroughView({
                 setChatPrefill((prev) => (prev?.key === key ? null : prev))
               }
               onSendMessage={onSendMessage}
+              {...(onLinkClick ? { onLinkClick } : {})}
             />
           </div>
         </aside>

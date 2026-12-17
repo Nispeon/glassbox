@@ -42,7 +42,7 @@ Give a product-minded, visual developer a crisp, step-by-step live browser tour 
    - Immediately call `walkthrough_await_user` to listen for questions, off-script requests, or step-failure reports.
    - When `walkthrough_await_user` returns:
      - **`status: "message"`**: Read the user's message and the attached `context` (active step, `activeCodeStop`, URL, captured network/WebSocket/console logs, errors).
-       - If they ask a question, inspect the codebase if needed and answer concisely via `walkthrough_reply`.
+       - If they ask a question, inspect the codebase if needed and answer concisely via `walkthrough_reply` (`Agent Chat` renders Markdown—fenced code blocks, inline code, lists, headings, blockquotes, bold, and links—so format technical answers cleanly).
        - If they ask to test an edge case off-script or want to see where something lives on screen, use `browser_click` / `browser_fill` / `browser_navigate` / `browser_highlight` (supports single `locator` or multiple `targets`) / `browser_clear_highlight` / `browser_snapshot`, then explain what happened via `walkthrough_reply`.
        - If a step failed or they want a new/updated step, code stop, or diagram, patch the live walkthrough via `walkthrough_edit_plan`, `code_walkthrough_edit`, or `diagram_update`, then reply via `walkthrough_reply`.
        - Then call `walkthrough_await_user` again to keep listening.
