@@ -17,7 +17,7 @@ const FAST_DEMO_OPTIONS = {
 describe('GitHub Pages Web Demo', () => {
   it('boots a paired 5-step Live + 3-stop Code session, runs Step 1 with spotlights and captures HTTP/WS traffic', async () => {
     const user = userEvent.setup();
-    render(<WebDemoApp demoOptions={FAST_DEMO_OPTIONS} />);
+    render(<WebDemoApp demoOptions={FAST_DEMO_OPTIONS} autoStartTour={false} />);
 
     // Demo ribbon & paired plan title
     expect(screen.getByText(/Glassbox — Interactive Browser Demo/i)).toBeInTheDocument();
@@ -58,7 +58,7 @@ describe('GitHub Pages Web Demo', () => {
 
   it('steps through all 5 Live steps, captures order 201 + WS fulfillment frames, and preserves iframe on Snapshot Review', async () => {
     const user = userEvent.setup();
-    render(<WebDemoApp demoOptions={FAST_DEMO_OPTIONS} />);
+    render(<WebDemoApp demoOptions={FAST_DEMO_OPTIONS} autoStartTour={false} />);
 
     const iframe = screen.getByTestId('demo-app-iframe') as HTMLIFrameElement;
     const runNextBtn = () => screen.getByRole('button', { name: /run next step/i });
@@ -127,7 +127,7 @@ describe('GitHub Pages Web Demo', () => {
 
   it('switches to Code Walkthrough, renders side-by-side diffs & line selection, and runs live chat commands', async () => {
     const user = userEvent.setup();
-    render(<WebDemoApp demoOptions={FAST_DEMO_OPTIONS} />);
+    render(<WebDemoApp demoOptions={FAST_DEMO_OPTIONS} autoStartTour={false} />);
 
     const iframe = screen.getByTestId('demo-app-iframe') as HTMLIFrameElement;
     await waitFor(() => {
@@ -220,5 +220,139 @@ describe('GitHub Pages Web Demo', () => {
     expect(htmlExport.content).toContain('<!DOCTYPE html>');
     expect(htmlExport.content).toContain('Acme Cloud Express Checkout — Code Walkthrough');
     expect(htmlExport.content).toContain('examples/demo-app/server.mjs');
+  });
+
+  it('auto-starts the guided tour on first visit, persists seen flag, and re-opens from the ribbon button', async () => {
+    const store = new Map<string, string>();
+    const memoryStorage: Storage = {
+      get length() {
+        return store.size;
+      },
+      clear: () => store.clear(),
+      getItem: (key: string) => store.get(key) ?? null,
+      key: (index: number) => Array.from(store.keys())[index] ?? null,
+      removeItem: (key: string) => {
+        store.delete(key);
+      },
+      setItem: (key: string, value: string) => {
+        store.set(key, value);
+      },
+    };
+    const originalDescriptor = Object.getOwnPropertyDescriptor(window, 'localStorage');
+    Object.defineProperty(window, 'localStorage', {
+      configurable: true,
+      value: memoryStorage,
+    });
+
+    try {
+      const user = userEvent.setup();
+
+      const { unmount } = render(<WebDemoApp demoOptions={FAST_DEMO_OPTIONS} />);
+
+      const dialog = await screen.findByRole(
+        'dialog',
+        { name: /glassbox guided tour/i },
+        { timeout: 3000 },
+      );
+      expect(within(dialog).getByText('Choose your language')).toBeInTheDocument();
+      expect(within(dialog).getByText('GUIDED TOUR · STEP 1 OF 7')).toBeInTheDocument();
+
+      // Skipping saves the seen flag in localStorage
+      await user.click(within(dialog).getByRole('button', { name: /skip tour/i }));
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog', { name: /glassbox guided tour/i })).not.toBeInTheDocument();
+      });
+      expect(window.localStorage.getItem('glassbox_demo_tour_seen')).toBe('1');
+
+      unmount();
+
+      // Subsequent visit does not auto-open the tour
+      render(<WebDemoApp demoOptions={FAST_DEMO_OPTIONS} />);
+      const iframe = screen.getByTestId('demo-app-iframe') as HTMLIFrameElement;
+      await waitFor(() => {
+        expect(iframe.contentDocument?.getElementById('ws-label')?.textContent).toContain('Connected');
+      });
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(screen.queryByRole('dialog', { name: /glassbox guided tour/i })).not.toBeInTheDocument();
+
+      // Ribbon Guided Tour button re-opens the tour on demand
+      const ribbon = screen.getByText('Browser Demo').closest('.gb-demo-ribbon') as HTMLElement;
+      expect(ribbon).not.toBeNull();
+      await user.click(within(ribbon).getByRole('button', { name: /guided tour/i }));
+      const reopened = await screen.findByRole('dialog', { name: /glassbox guided tour/i });
+      expect(within(reopened).getByText('GUIDED TOUR · STEP 1 OF 7')).toBeInTheDocument();
+    } finally {
+      if (originalDescriptor) {
+        Object.defineProperty(window, 'localStorage', originalDescriptor);
+      } else {
+        Reflect.deleteProperty(window, 'localStorage');
+      }
+    }
+  });
+
+  it('tracks navigation history and supports Back, Forward, and Reload in the web demo API', async () => {
+    let iframeEl: HTMLIFrameElement | null = null;
+    const api = createWebDemoApi({
+      getIframe: () => iframeEl,
+      ...FAST_DEMO_OPTIONS,
+    });
+
+    const updates: Array<{ url: string; canGoBack: boolean; canGoForward: boolean }> = [];
+    const unsubscribe = api.onBrowserNavigationUpdate?.((state) => {
+      updates.push({
+        url: state.url,
+        canGoBack: state.canGoBack,
+        canGoForward: state.canGoForward,
+      });
+    });
+
+    render(
+      <App
+        api={api}
+        liveViewport={
+          <iframe
+            ref={(el) => {
+              iframeEl = el;
+            }}
+            title="Nav test iframe"
+          />
+        }
+      />,
+    );
+
+    await api.whenReady();
+    await api.navigateBrowser('https://checkout.acmecloud.demo/');
+    await api.navigateBrowser('https://checkout.acmecloud.demo/orders');
+
+    const state1 = await api.getBrowserNavigationState?.();
+    expect(state1).toEqual({
+      url: 'https://checkout.acmecloud.demo/orders',
+      canGoBack: true,
+      canGoForward: false,
+      isLoading: false,
+    });
+
+    await api.browserGoBack?.();
+    const state2 = await api.getBrowserNavigationState?.();
+    expect(state2).toEqual({
+      url: 'https://checkout.acmecloud.demo/',
+      canGoBack: false,
+      canGoForward: true,
+      isLoading: false,
+    });
+
+    await api.browserGoForward?.();
+    const state3 = await api.getBrowserNavigationState?.();
+    expect(state3?.url).toBe('https://checkout.acmecloud.demo/orders');
+    expect(state3?.canGoBack).toBe(true);
+    expect(state3?.canGoForward).toBe(false);
+
+    await api.browserReload?.();
+    const state4 = await api.getBrowserNavigationState?.();
+    expect(state4?.url).toBe('https://checkout.acmecloud.demo/orders');
+    expect(state4?.isLoading).toBe(false);
+    expect(updates.length).toBeGreaterThan(0);
+
+    unsubscribe?.();
   });
 });

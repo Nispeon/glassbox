@@ -137,7 +137,7 @@ const GLASSBOX_MCP_INSTRUCTIONS = [
   '   - Tag important stops with `key-change` or `context` (default `normal`) and put subtle invariants or edge-case notes in `observations`.',
   '   - Pass `repoPath` plus `baseRef`/`headRef` so Glassbox reads the truthful local `git diff` automatically (and computes diff coverage / uncovered files).',
   '4. Immediately enter the interactive chat loop: call `walkthrough_await_user` to listen for user questions, off-script tests, or step-failure reports.',
-  '5. When `status` is `"message"`: answer concisely via `walkthrough_reply` (using `browser_*` tools for off-script checks, `walkthrough_edit_plan` / `code_walkthrough_edit` to revise stops, or `diagram_update` to revise diagrams), then call `walkthrough_await_user` again.',
+  '5. When `status` is `"message"`: answer concisely via `walkthrough_reply` (Agent Chat renders Markdown—fenced code blocks, inline code, bullet/ordered lists, headings, blockquotes, bold/italic, and links—so format technical answers cleanly; use `browser_*` tools for off-script checks, `walkthrough_edit_plan` / `walkthrough_clear_error` / `code_walkthrough_edit` to revise stops or clear resolved step errors, or `diagram_update` to revise diagrams), then call `walkthrough_await_user` again.',
   '6. When `status` is `"still_waiting"`, call `walkthrough_await_user` again quietly. Exit the loop when `status` is `"idle_paused"` or `"ended"`.',
 ].join('\n');
 
@@ -190,7 +190,7 @@ export function createGlassboxMcpServer(deps: GlassboxMcpServerDeps): McpServer 
                 '1. Inspect the git diff to map out the user-facing UI flow and backend endpoints/services/DB changes.',
                 '2. If a local app is running, build 3-8 crisp steps with 1-2 sentence headlines, collapsed deeper explanations, semantic locators, step `highlights` (or `action: { type: "highlight" }`) pointing directly at the UI elements the user should inspect, real codePointers, and a step-synced animated flow diagram, then call `walkthrough_create`.',
                 '3. Call `code_walkthrough_create` (paired with the live session or standalone for backend/library PRs) with logical narrative stops, `key-change`/`context` tags, `observations`, and `repoPath` + `baseRef`/`headRef` so Glassbox renders the truthful local side-by-side git diff.',
-                '4. Stay connected via `walkthrough_await_user` and `walkthrough_reply` (using `walkthrough_edit_plan`, `code_walkthrough_edit`, `diagram_update`, and `browser_*` tools including `browser_highlight` / `browser_clear_highlight` when asked) until the walkthrough ends or pauses.',
+                '4. Stay connected via `walkthrough_await_user` and `walkthrough_reply` (using `walkthrough_edit_plan`, `walkthrough_clear_error`, `code_walkthrough_edit`, `diagram_update`, and `browser_*` tools including `browser_highlight` / `browser_clear_highlight` when asked) until the walkthrough ends or pauses.',
               ]
                 .filter((line) => line !== undefined)
                 .join('\n'),
@@ -299,6 +299,29 @@ export function createGlassboxMcpServer(deps: GlassboxMcpServerDeps): McpServer 
   );
 
   server.registerTool(
+    'walkthrough_clear_error',
+    {
+      description:
+        'Clear a step error and reset a failed step status back to paused/pending (for the current step or a specified stepIndex) once resolved.',
+      inputSchema: {
+        sessionId: z.string().min(1).optional(),
+        stepIndex: z.number().int().min(0).optional(),
+      },
+    },
+    async ({ sessionId, stepIndex }) => {
+      const targetId = await resolveSessionId(sessionId);
+      const session = await bridgeJson<WalkthroughSessionState>(
+        `/sessions/${encodeURIComponent(targetId)}/clear-error`,
+        {
+          method: 'POST',
+          body: stepIndex !== undefined ? { stepIndex } : {},
+        },
+      );
+      return jsonToolResult({ stateSummary: summarizeState(session) });
+    },
+  );
+
+  server.registerTool(
     'code_walkthrough_create',
     {
       description:
@@ -365,7 +388,8 @@ export function createGlassboxMcpServer(deps: GlassboxMcpServerDeps): McpServer 
   server.registerTool(
     'walkthrough_reply',
     {
-      description: 'Post an agent reply message into the walkthrough chat panel.',
+      description:
+        'Post an agent reply message into the walkthrough chat panel. Agent Chat renders Markdown (fenced code blocks, inline code, bullet/ordered lists, headings, blockquotes, bold/italic, and links), so format technical answers cleanly.',
       inputSchema: {
         sessionId: z.string().min(1).optional(),
         message: z.string().min(1),

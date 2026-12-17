@@ -1,24 +1,36 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import type { AgentConnectionState, ChatMessage, WalkthroughSessionState } from '../core/types.js';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  mapKeyInputToNavAction,
+  mapMouseButtonToNavAction,
+  type BrowserNavAction,
+} from '../core/navigation-gestures.js';
+import type { ChatMessage, WalkthroughSessionState } from '../core/types.js';
 import { ChatPanel } from './components/ChatPanel.js';
 import { CodeWalkthroughView } from './components/CodeWalkthroughView.js';
+import { getGuidedTourSteps } from './components/demo-tour-steps.js';
 import { GlassboxLogo } from './components/GlassboxLogo.js';
+import { GuidedTourOverlay } from './components/GuidedTourOverlay.js';
+import { LinkPreviewModal } from './components/LinkPreviewModal.js';
 import { StepInspector } from './components/StepInspector.js';
 import { TransportBar } from './components/TransportBar.js';
-import type { GlassboxApi } from './ipc-types.js';
+import { I18nProvider, isSupportedLocale, useI18n } from './i18n/context.js';
+import { SUPPORTED_LOCALES } from './i18n/types.js';
+import type { BrowserNavigationState, GlassboxApi } from './ipc-types.js';
 
 export interface AppProps {
   api?: GlassboxApi;
   liveViewport?: ReactNode;
+  tourOpen?: boolean;
+  onTourOpenChange?: (open: boolean) => void;
+  tourAutoAdvanceDelayMs?: number;
 }
 
-const AGENT_STATUS_LABELS: Record<AgentConnectionState, string> = {
-  connected: 'Connected',
-  waiting: 'Listening',
-  paused: 'Paused',
-  ended: 'Ended',
-};
-
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  return target.isContentEditable || Boolean(target.closest('[contenteditable="true"]'));
+}
 function appendChatMessage(
   session: WalkthroughSessionState | null,
   message: ChatMessage,
@@ -33,42 +45,204 @@ function appendChatMessage(
   };
 }
 
-export function App({ api, liveViewport }: AppProps) {
+function AppInner({
+  api,
+  liveViewport,
+  tourOpen,
+  onTourOpenChange,
+  tourAutoAdvanceDelayMs = 900,
+}: AppProps) {
+  const { locale, setLocale, t } = useI18n();
   const resolvedApi = api ?? (typeof window !== 'undefined' ? window.glassbox : undefined);
   const [session, setSession] = useState<WalkthroughSessionState | null>(null);
   const [urlInput, setUrlInput] = useState('');
+  const [navState, setNavState] = useState<BrowserNavigationState>({
+    url: '',
+    canGoBack: false,
+    canGoForward: false,
+    isLoading: false,
+  });
   const [leftRatio, setLeftRatio] = useState(65);
   const [chatHeight, setChatHeight] = useState(250);
   const [diagramModalOpen, setDiagramModalOpen] = useState(false);
   const [viewMode, setViewMode] = useState<'live' | 'code'>('live');
   const [codeDrawerOpen, setCodeDrawerOpen] = useState(false);
+  const [internalTourOpen, setInternalTourOpen] = useState(false);
+  const [tourStepIndex, setTourStepIndex] = useState(0);
+  const [tourRunStepExecuted, setTourRunStepExecuted] = useState(false);
+  const [tourChatActionTriggered, setTourChatActionTriggered] = useState(false);
+  const [linkPreview, setLinkPreview] = useState<{ url: string; label?: string } | null>(null);
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const urlInputRef = useRef<HTMLInputElement | null>(null);
+  const isEditingUrlRef = useRef(false);
   const lastSessionIdRef = useRef<string | null>(null);
+  const prevTourOpenRef = useRef(false);
+  const isTourOpenRef = useRef(false);
+  const setTourOpenRef = useRef<(next: boolean) => void>(() => undefined);
+  const tourRunStepBaselineRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
 
-  const applyIncomingSession = useCallback((nextState: WalkthroughSessionState | null) => {
-    setSession(nextState);
-    if (!nextState) {
-      lastSessionIdRef.current = null;
-      setViewMode('live');
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const isTourOpen = tourOpen ?? internalTourOpen;
+  const setTourOpen = useCallback(
+    (next: boolean) => {
+      if (next) {
+        setTourStepIndex(0);
+      }
+      if (tourOpen === undefined) {
+        setInternalTourOpen(next);
+      }
+      onTourOpenChange?.(next);
+    },
+    [tourOpen, onTourOpenChange],
+  );
+
+  useEffect(() => {
+    if (isTourOpen && !prevTourOpenRef.current) {
+      setTourStepIndex(0);
       setCodeDrawerOpen(false);
-      return;
     }
+    prevTourOpenRef.current = isTourOpen;
+  }, [isTourOpen]);
 
-    setUrlInput(nextState.liveUrl);
-    const isNewSession = lastSessionIdRef.current !== nextState.sessionId;
-    lastSessionIdRef.current = nextState.sessionId;
+  isTourOpenRef.current = isTourOpen;
+  setTourOpenRef.current = setTourOpen;
 
-    if (nextState.steps.length === 0 && nextState.codeWalkthrough) {
-      setViewMode('code');
-      if (isNewSession) {
+  const tourSteps = useMemo(() => {
+    const base = getGuidedTourSteps(Boolean(session?.codeWalkthrough), t.tour.steps);
+    if (!tourChatActionTriggered) {
+      return base;
+    }
+    return base.map((step) =>
+      step.id === 'agent-chat'
+        ? { ...step, secondaryTargetSelector: '[data-tour="live-viewport"]' }
+        : step,
+    );
+  }, [session?.codeWalkthrough, t.tour.steps, tourChatActionTriggered]);
+
+  const activeTourStepIndex =
+    tourSteps.length > 0 ? Math.min(Math.max(0, tourStepIndex), tourSteps.length - 1) : 0;
+  const activeTourStep = isTourOpen ? tourSteps[activeTourStepIndex] : undefined;
+
+  useEffect(() => {
+    if (!isTourOpen || !activeTourStep) return;
+    setViewMode(activeTourStep.mode);
+  }, [isTourOpen, activeTourStep]);
+
+  useEffect(() => {
+    if (!isTourOpen || activeTourStep?.id !== 'agent-chat') {
+      setTourChatActionTriggered(false);
+    }
+  }, [isTourOpen, activeTourStep?.id]);
+
+  useEffect(() => {
+    setTourRunStepExecuted(false);
+    if (isTourOpen && activeTourStep?.id === 'run-next-step') {
+      tourRunStepBaselineRef.current = session?.currentStepIndex ?? null;
+    } else {
+      tourRunStepBaselineRef.current = null;
+    }
+    // Reset baseline only when entering or leaving the 'run-next-step' tour step.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isTourOpen, activeTourStep?.id]);
+
+  useEffect(() => {
+    if (!isTourOpen || activeTourStep?.id !== 'run-next-step' || !session) return;
+    const baseline = tourRunStepBaselineRef.current;
+    const activeStepState =
+      session.currentStepIndex >= 0 ? session.steps[session.currentStepIndex] : undefined;
+    if (
+      baseline !== null &&
+      session.currentStepIndex !== baseline &&
+      activeStepState?.status !== 'running'
+    ) {
+      setTourRunStepExecuted(true);
+    }
+  }, [isTourOpen, activeTourStep?.id, session]);
+
+  useEffect(() => {
+    if (!isTourOpen || activeTourStep?.id !== 'run-next-step' || !tourRunStepExecuted) {
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      setTourStepIndex((prev) =>
+        prev === activeTourStepIndex ? Math.min(prev + 1, tourSteps.length - 1) : prev,
+      );
+    }, tourAutoAdvanceDelayMs);
+    return () => clearTimeout(timer);
+  }, [
+    isTourOpen,
+    activeTourStep?.id,
+    activeTourStepIndex,
+    tourSteps.length,
+    tourRunStepExecuted,
+    tourAutoAdvanceDelayMs,
+  ]);
+
+  const handleCodeDrawerOpenChange = useCallback(
+    (nextOpen: boolean) => {
+      setCodeDrawerOpen(nextOpen);
+      if (nextOpen && isTourOpen && activeTourStep?.id === 'code-diff-stage') {
+        setTourOpen(false);
+      }
+    },
+    [isTourOpen, activeTourStep?.id, setTourOpen],
+  );
+
+  useEffect(() => {
+    if (isTourOpen && activeTourStep?.id === 'code-diff-stage') {
+      // Ensure any carried-over Code Walkthrough drawer is closed on entering Step 7 so
+      // the diff stage is unobstructed and only an explicit interaction in Step 7 finishes the tour.
+      setCodeDrawerOpen(false);
+    }
+  }, [isTourOpen, activeTourStep?.id]);
+
+  useEffect(() => {
+    if (isTourOpen && session?.agentState === 'ended') {
+      setTourOpen(false);
+    }
+  }, [isTourOpen, session?.agentState, setTourOpen]);
+
+  const applyIncomingSession = useCallback(
+    (nextState: WalkthroughSessionState | null) => {
+      setSession(nextState);
+      if (!nextState) {
+        const hadSession = lastSessionIdRef.current !== null;
+        lastSessionIdRef.current = null;
+        setViewMode('live');
+        setCodeDrawerOpen(false);
+        setLinkPreview(null);
+        if (hadSession && isTourOpenRef.current) {
+          setTourOpenRef.current(false);
+        }
+        return;
+      }
+
+      if (!isEditingUrlRef.current && document.activeElement !== urlInputRef.current) {
+        setUrlInput(nextState.liveUrl);
+      }
+      const isNewSession = lastSessionIdRef.current !== nextState.sessionId;
+      lastSessionIdRef.current = nextState.sessionId;
+
+      if (nextState.steps.length === 0 && nextState.codeWalkthrough) {
+        setViewMode('code');
+        if (isNewSession) {
+          setCodeDrawerOpen(false);
+        }
+      } else if (isNewSession) {
+        setViewMode('live');
         setCodeDrawerOpen(false);
       }
-    } else if (isNewSession) {
-      setViewMode('live');
-      setCodeDrawerOpen(false);
-    }
-  }, []);
+    },
+    [],
+  );
 
   useEffect(() => {
     if (!resolvedApi) return;
@@ -90,24 +264,180 @@ export function App({ api, liveViewport }: AppProps) {
     };
   }, [resolvedApi, applyIncomingSession]);
 
+  const handleChatLinkClick = useCallback((url: string, label: string) => {
+    setLinkPreview({ url, label });
+  }, []);
+
+  useEffect(() => {
+    if (!resolvedApi) return;
+    let mounted = true;
+
+    const handleNavUpdate = (nextNav: BrowserNavigationState) => {
+      if (!mounted) return;
+      setNavState(nextNav);
+      if (
+        nextNav.url &&
+        !isEditingUrlRef.current &&
+        document.activeElement !== urlInputRef.current
+      ) {
+        setUrlInput(nextNav.url);
+      }
+    };
+
+    if (resolvedApi.getBrowserNavigationState) {
+      void resolvedApi.getBrowserNavigationState().then(handleNavUpdate);
+    }
+
+    const unsubscribeNav = resolvedApi.onBrowserNavigationUpdate?.(handleNavUpdate);
+
+    return () => {
+      mounted = false;
+      unsubscribeNav?.();
+    };
+  }, [resolvedApi]);
+
+  const invokeNavAction = useCallback(
+    (action: BrowserNavAction) => {
+      if (!resolvedApi) return;
+      switch (action) {
+        case 'back':
+          void resolvedApi.browserGoBack?.();
+          break;
+        case 'forward':
+          void resolvedApi.browserGoForward?.();
+          break;
+        case 'reload':
+          void resolvedApi.browserReload?.();
+          break;
+      }
+    },
+    [resolvedApi],
+  );
+
+  useEffect(() => {
+    if (!resolvedApi || viewMode !== 'live') return;
+
+    const onMouseUp = (event: MouseEvent) => {
+      const action = mapMouseButtonToNavAction(event.button);
+      if (!action) return;
+      event.preventDefault();
+      invokeNavAction(action);
+    };
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (isEditableTarget(event.target)) return;
+      const action = mapKeyInputToNavAction({
+        key: event.key,
+        alt: event.altKey,
+        control: event.ctrlKey,
+        meta: event.metaKey,
+        shift: event.shiftKey,
+        isAutoRepeat: event.repeat,
+      });
+      if (!action) return;
+      event.preventDefault();
+      invokeNavAction(action);
+    };
+
+    window.addEventListener('mouseup', onMouseUp);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mouseup', onMouseUp);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [resolvedApi, viewMode, invokeNavAction]);
+
+  const tourNeedsLiveBrowser =
+    isTourOpen &&
+    (activeTourStep?.id === 'run-next-step' ||
+      (activeTourStep?.id === 'agent-chat' && tourChatActionTriggered));
+
   const isLiveBrowserVisible =
     session !== null &&
     viewMode === 'live' &&
     session.viewingSnapshotIndex === null &&
-    !diagramModalOpen;
+    !diagramModalOpen &&
+    !linkPreview &&
+    (!isTourOpen || tourNeedsLiveBrowser);
+
+  const tourPreviewStep = useMemo(() => {
+    if (!session) return null;
+    const current =
+      session.currentStepIndex >= 0 ? session.steps[session.currentStepIndex] : undefined;
+    if (current?.snapshot?.screenshotDataUrl) return current;
+    for (let i = session.steps.length - 1; i >= 0; i -= 1) {
+      const candidate = session.steps[i];
+      if (candidate?.snapshot?.screenshotDataUrl) return candidate;
+    }
+    return current ?? session.steps[0] ?? null;
+  }, [session]);
+
+  const pushBrowserBounds = useCallback(
+    (visible: boolean) => {
+      if (!resolvedApi) return;
+      const el = viewportRef.current;
+      const rect = el?.getBoundingClientRect();
+      return resolvedApi.setBrowserBounds({
+        x: Math.round(rect?.left ?? 0),
+        y: Math.round(rect?.top ?? 0),
+        width: Math.round(rect?.width ?? 0),
+        height: Math.round(rect?.height ?? 0),
+        visible,
+      });
+    },
+    [resolvedApi],
+  );
 
   const syncBrowserBounds = useCallback(() => {
-    if (!resolvedApi) return;
-    const el = viewportRef.current;
-    const rect = el?.getBoundingClientRect();
-    void resolvedApi.setBrowserBounds({
-      x: Math.round(rect?.left ?? 0),
-      y: Math.round(rect?.top ?? 0),
-      width: Math.round(rect?.width ?? 0),
-      height: Math.round(rect?.height ?? 0),
-      visible: isLiveBrowserVisible,
-    });
-  }, [resolvedApi, isLiveBrowserVisible]);
+    void pushBrowserBounds(isLiveBrowserVisible);
+  }, [pushBrowserBounds, isLiveBrowserVisible]);
+
+  const sendUserChatMessage = useCallback(
+    (text: string) => {
+      if (!resolvedApi || !session || session.agentState === 'ended') return;
+      const isTourAgentChat = isTourOpen && activeTourStep?.id === 'agent-chat';
+      const shouldShowLiveBrowserBeforeSend =
+        isTourAgentChat &&
+        viewMode === 'live' &&
+        session.viewingSnapshotIndex === null &&
+        !diagramModalOpen &&
+        !linkPreview;
+
+      if (isTourAgentChat) {
+        setTourChatActionTriggered(true);
+      }
+
+      const dispatchMessage = () => {
+        void resolvedApi.postUserMessage(session.sessionId, text).then((msg) => {
+          if (!mountedRef.current) return;
+          setSession((prev) => appendChatMessage(prev, msg));
+        });
+      };
+
+      if (shouldShowLiveBrowserBeforeSend) {
+        // Ensure Electron unhides WebContentsView and resumes its compositor before the agent acts.
+        void Promise.resolve(pushBrowserBounds(true))
+          .catch(() => undefined)
+          .then(() => {
+            if (!mountedRef.current) return;
+            dispatchMessage();
+          });
+        return;
+      }
+
+      dispatchMessage();
+    },
+    [
+      resolvedApi,
+      session,
+      isTourOpen,
+      activeTourStep?.id,
+      viewMode,
+      diagramModalOpen,
+      linkPreview,
+      pushBrowserBounds,
+    ],
+  );
 
   useEffect(() => {
     syncBrowserBounds();
@@ -128,7 +458,9 @@ export function App({ api, liveViewport }: AppProps) {
     };
   }, [syncBrowserBounds]);
 
-  const agentBadgeLabel = session ? AGENT_STATUS_LABELS[session.agentState] : 'Disconnected';
+  const agentBadgeLabel = session
+    ? t.topBar.agentStatus[session.agentState]
+    : t.topBar.disconnectedBadge;
 
   const snapshotStep =
     session && session.viewingSnapshotIndex !== null
@@ -149,7 +481,12 @@ export function App({ api, liveViewport }: AppProps) {
         </div>
 
         {session ? (
-          <div className="gb-segmented" role="tablist" aria-label="Walkthrough view">
+          <div
+            className="gb-segmented"
+            role="tablist"
+            aria-label={t.topBar.walkthroughViewAriaLabel}
+            data-tour="view-switcher"
+          >
             <button
               type="button"
               role="tab"
@@ -158,17 +495,23 @@ export function App({ api, liveViewport }: AppProps) {
               disabled={session.steps.length === 0}
               onClick={() => setViewMode('live')}
             >
-              Live Walkthrough
+              {t.topBar.liveWalkthroughTab}
             </button>
             <button
               type="button"
               role="tab"
               aria-selected={viewMode === 'code'}
               className={`gb-seg-btn ${viewMode === 'code' ? 'gb-seg-btn--active' : ''}`}
+              data-tour="code-tab"
               disabled={!session.codeWalkthrough}
-              onClick={() => setViewMode('code')}
+              onClick={() => {
+                setViewMode('code');
+                if (isTourOpen && activeTourStep?.id === 'code-tab') {
+                  setTourStepIndex((prev) => Math.min(prev + 1, tourSteps.length - 1));
+                }
+              }}
             >
-              Code Walkthrough
+              {t.topBar.codeWalkthroughTab}
             </button>
           </div>
         ) : null}
@@ -183,20 +526,67 @@ export function App({ api, liveViewport }: AppProps) {
               const normalized = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(raw)
                 ? raw
                 : `http://${raw}`;
+              isEditingUrlRef.current = false;
               setUrlInput(normalized);
               void resolvedApi.navigateBrowser(normalized);
             }}
           >
+            <div
+              className="gb-nav-controls"
+              role="group"
+              aria-label={t.topBar.browserNavigationAriaLabel}
+            >
+              <button
+                type="button"
+                className="gb-btn gb-btn--sm gb-nav-btn"
+                aria-label={t.topBar.backButton}
+                title={t.topBar.backTitle}
+                disabled={!resolvedApi?.browserGoBack || !navState.canGoBack}
+                onClick={() => invokeNavAction('back')}
+              >
+                ←
+              </button>
+              <button
+                type="button"
+                className="gb-btn gb-btn--sm gb-nav-btn"
+                aria-label={t.topBar.forwardButton}
+                title={t.topBar.forwardTitle}
+                disabled={!resolvedApi?.browserGoForward || !navState.canGoForward}
+                onClick={() => invokeNavAction('forward')}
+              >
+                →
+              </button>
+              <button
+                type="button"
+                className="gb-btn gb-btn--sm gb-nav-btn"
+                aria-label={navState.isLoading ? t.topBar.stopLoadingButton : t.topBar.reloadButton}
+                title={navState.isLoading ? t.topBar.stopLoadingButton : t.topBar.reloadTitle}
+                disabled={!resolvedApi?.browserReload}
+                onClick={() => invokeNavAction('reload')}
+              >
+                {navState.isLoading ? '×' : '↻'}
+              </button>
+            </div>
             <input
+              ref={urlInputRef}
               type="text"
-              aria-label="Browser URL"
+              aria-label={t.topBar.browserUrlAriaLabel}
               className="gb-url-input"
               placeholder="http://localhost:3000"
               value={urlInput}
-              onChange={(e) => setUrlInput(e.target.value)}
+              onFocus={() => {
+                isEditingUrlRef.current = true;
+              }}
+              onBlur={() => {
+                isEditingUrlRef.current = false;
+              }}
+              onChange={(e) => {
+                isEditingUrlRef.current = true;
+                setUrlInput(e.target.value);
+              }}
             />
             <button type="submit" className="gb-btn gb-btn--sm">
-              Go
+              {t.topBar.goButton}
             </button>
           </form>
         ) : (
@@ -204,14 +594,42 @@ export function App({ api, liveViewport }: AppProps) {
         )}
 
         <div className="gb-topbar-actions">
+          <select
+            aria-label="Language"
+            title={t.topBar.languageTitle}
+            className="gb-lang-select"
+            data-tour="language-select"
+            value={locale}
+            onChange={(e) => {
+              const next = e.target.value;
+              if (isSupportedLocale(next)) {
+                setLocale(next);
+              }
+            }}
+          >
+            {SUPPORTED_LOCALES.map((code) => (
+              <option key={code} value={code} title={t.localeNames[code]}>
+                {code.toUpperCase()}
+              </option>
+            ))}
+          </select>
+          {session?.plan.prRef === 'demo/express-checkout' && tourOpen === undefined ? (
+            <button
+              type="button"
+              className={`gb-btn gb-btn--sm ${isTourOpen ? 'gb-btn--primary' : ''}`}
+              onClick={() => setTourOpen(true)}
+            >
+              {t.topBar.guidedTourButton}
+            </button>
+          ) : null}
           {viewMode === 'code' && session?.codeWalkthrough ? (
             <button
               type="button"
               className={`gb-btn gb-btn--sm ${codeDrawerOpen ? 'gb-btn--primary' : ''}`}
               aria-expanded={codeDrawerOpen}
-              onClick={() => setCodeDrawerOpen((prev) => !prev)}
+              onClick={() => handleCodeDrawerOpenChange(!codeDrawerOpen)}
             >
-              Diagram &amp; Chat
+              {t.topBar.diagramAndChatButton}
             </button>
           ) : null}
           <span
@@ -229,7 +647,7 @@ export function App({ api, liveViewport }: AppProps) {
                 void resolvedApi?.resetBrowserSession();
               }}
             >
-              Reset session
+              {t.topBar.resetSessionButton}
             </button>
           ) : null}
           <button
@@ -241,7 +659,7 @@ export function App({ api, liveViewport }: AppProps) {
               void resolvedApi.endSession(session.sessionId).then((next) => setSession(next));
             }}
           >
-            End walkthrough
+            {t.topBar.endWalkthroughButton}
           </button>
         </div>
       </header>
@@ -250,9 +668,10 @@ export function App({ api, liveViewport }: AppProps) {
         <CodeWalkthroughView
           session={session}
           rightDrawerOpen={codeDrawerOpen}
-          onRightDrawerOpenChange={setCodeDrawerOpen}
+          onRightDrawerOpenChange={handleCodeDrawerOpenChange}
           diagramModalOpen={diagramModalOpen}
           onDiagramModalOpenChange={setDiagramModalOpen}
+          tourOpen={isTourOpen}
           onSelectStop={(index) => {
             if (!resolvedApi) return;
             void resolvedApi
@@ -275,7 +694,11 @@ export function App({ api, liveViewport }: AppProps) {
               .postUserMessage(session.sessionId, text)
               .then((msg) => setSession((prev) => appendChatMessage(prev, msg)));
           }}
+          onLinkClick={handleChatLinkClick}
           onJumpToLiveStep={(stepId) => {
+            if (isTourOpen) {
+              setTourOpen(false);
+            }
             const targetIndex = session.steps.findIndex((s) => s.spec.id === stepId);
             setViewMode('live');
             if (!resolvedApi || targetIndex === -1) return;
@@ -298,7 +721,11 @@ export function App({ api, liveViewport }: AppProps) {
         className="gb-main"
         style={viewMode === 'code' && session ? { display: 'none' } : undefined}
       >
-        <section className="gb-left-pane" style={{ width: `${leftRatio}%` }}>
+        <section
+          className="gb-left-pane"
+          data-tour="left-pane"
+          style={{ width: `${leftRatio}%` }}
+        >
           {session ? (
             <TransportBar
               session={session}
@@ -316,20 +743,35 @@ export function App({ api, liveViewport }: AppProps) {
               }}
               onRunNextStep={() => {
                 if (!resolvedApi) return;
-                void resolvedApi
-                  .runNextStep(session.sessionId)
-                  .then((next) => setSession(next));
+                const triggeredDuringTour = isTourOpen && activeTourStep?.id === 'run-next-step';
+                void resolvedApi.runNextStep(session.sessionId).then((next) => {
+                  if (!mountedRef.current) return;
+                  setSession(next);
+                  if (triggeredDuringTour) {
+                    setTourRunStepExecuted(true);
+                  }
+                });
               }}
               onReplayFromStart={() => {
                 if (!resolvedApi) return;
-                void resolvedApi
-                  .replayFromStart(session.sessionId)
-                  .then((next) => setSession(next));
+                const triggeredDuringTour = isTourOpen && activeTourStep?.id === 'run-next-step';
+                void resolvedApi.replayFromStart(session.sessionId).then((next) => {
+                  if (!mountedRef.current) return;
+                  setSession(next);
+                  if (triggeredDuringTour) {
+                    setTourRunStepExecuted(true);
+                  }
+                });
               }}
             />
           ) : null}
 
-          <div className="gb-viewport" data-testid="browser-viewport" ref={viewportRef}>
+          <div
+            className="gb-viewport"
+            data-testid="browser-viewport"
+            data-tour="live-viewport"
+            ref={viewportRef}
+          >
             {liveViewport !== undefined ? (
               <div
                 className="gb-live-viewport-host"
@@ -345,13 +787,12 @@ export function App({ api, liveViewport }: AppProps) {
                 <div className="gb-empty-brand">
                   <GlassboxLogo size={40} />
                   <div>
-                    <div className="gb-empty-tagline">See through every PR.</div>
-                    <h2>No active walkthrough</h2>
+                    <div className="gb-empty-tagline">{t.emptyState.tagline}</div>
+                    <h2>{t.emptyState.heading}</h2>
                   </div>
                 </div>
                 <p>
-                  Connect your coding agent via MCP so it can start an interactive Glassbox
-                  walkthrough of your branch or pull request.
+                  {t.emptyState.description}
                 </p>
                 <code className="gb-empty-code">
                   glassbox-mcp → walkthrough_create(title, baseUrl, steps, diagram)
@@ -360,7 +801,7 @@ export function App({ api, liveViewport }: AppProps) {
             ) : session.viewingSnapshotIndex !== null ? (
               <>
                 <div className="gb-snapshot-banner" role="status">
-                  <span>Viewing Step {session.viewingSnapshotIndex + 1} snapshot</span>
+                  <span>{t.viewport.viewingSnapshotBanner(session.viewingSnapshotIndex + 1)}</span>
                   <button
                     type="button"
                     className="gb-btn gb-btn--sm"
@@ -371,7 +812,7 @@ export function App({ api, liveViewport }: AppProps) {
                         .then((next) => setSession(next));
                     }}
                   >
-                    Return to Live
+                    {t.viewport.returnToLiveButton}
                   </button>
                 </div>
                 <div className="gb-snapshot-body">
@@ -379,23 +820,41 @@ export function App({ api, liveViewport }: AppProps) {
                     <img
                       className="gb-snapshot-img"
                       src={snapshotStep.snapshot.screenshotDataUrl}
-                      alt={`Step ${session.viewingSnapshotIndex + 1} snapshot`}
+                      alt={t.viewport.snapshotImageAlt(session.viewingSnapshotIndex + 1)}
                     />
                   ) : (
                     <div className="gb-snapshot-fallback">
-                      <strong>{snapshotStep?.spec.title ?? 'Step snapshot'}</strong>
+                      <strong>{snapshotStep?.spec.title ?? t.viewport.snapshotFallbackTitle}</strong>
                       <p>{snapshotStep?.snapshot?.url ?? session.liveUrl}</p>
                       {snapshotStep?.snapshot?.domSummary ? (
                         <pre className="gb-pre">{snapshotStep.snapshot.domSummary}</pre>
                       ) : (
-                        <p>No screenshot captured for this step.</p>
+                        <p>{t.viewport.noScreenshotCaptured}</p>
                       )}
                     </div>
                   )}
                 </div>
               </>
             ) : liveViewport === undefined ? (
-              <div className="gb-live-placeholder">Live browser active</div>
+              isTourOpen && !tourNeedsLiveBrowser && viewMode === 'live' ? (
+                <div className="gb-snapshot-body gb-tour-preview-body">
+                  {tourPreviewStep?.snapshot?.screenshotDataUrl ? (
+                    <img
+                      className="gb-snapshot-img"
+                      src={tourPreviewStep.snapshot.screenshotDataUrl}
+                      alt={t.viewport.tourPreviewImageAlt(tourPreviewStep.spec.title)}
+                    />
+                  ) : (
+                    <div className="gb-snapshot-fallback">
+                      <strong>{tourPreviewStep?.spec.title ?? session.plan.title}</strong>
+                      <p>{tourPreviewStep?.snapshot?.url ?? session.liveUrl}</p>
+                      <p>{t.viewport.tourPreviewPausedMessage}</p>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="gb-live-placeholder">{t.viewport.liveBrowserActive}</div>
+              )
             ) : null}
           </div>
         </section>
@@ -403,7 +862,7 @@ export function App({ api, liveViewport }: AppProps) {
         <div
           role="separator"
           aria-orientation="vertical"
-          aria-label="Resize panes"
+          aria-label={t.viewport.resizePanesAriaLabel}
           className="gb-divider"
           onMouseDown={(e) => {
             e.preventDefault();
@@ -430,17 +889,24 @@ export function App({ api, liveViewport }: AppProps) {
                 session={session}
                 diagramModalOpen={diagramModalOpen}
                 onDiagramModalOpenChange={setDiagramModalOpen}
+                forceNetworkOpen={Boolean(activeTourStep?.openNetworkDrawer)}
                 onSendErrorToAgent={(stepIndex) => {
                   if (!resolvedApi) return;
                   void resolvedApi
                     .sendStepErrorToAgent(session.sessionId, stepIndex)
                     .then((msg) => setSession((prev) => appendChatMessage(prev, msg)));
                 }}
+                onClearStepError={(stepIndex) => {
+                  if (!resolvedApi) return;
+                  void resolvedApi
+                    .clearStepError(session.sessionId, stepIndex)
+                    .then((next) => setSession(next));
+                }}
               />
               <div
                 role="separator"
                 aria-orientation="horizontal"
-                aria-label="Resize chat panel"
+                aria-label={t.viewport.resizeChatPanelAriaLabel}
                 className="gb-divider-horizontal"
                 onMouseDown={(e) => {
                   e.preventDefault();
@@ -463,22 +929,72 @@ export function App({ api, liveViewport }: AppProps) {
                 messages={session.chat}
                 disabled={session.agentState === 'ended'}
                 height={chatHeight}
-                onSendMessage={(text) => {
-                  if (!resolvedApi) return;
-                  void resolvedApi
-                    .postUserMessage(session.sessionId, text)
-                    .then((msg) => setSession((prev) => appendChatMessage(prev, msg)));
-                }}
+                dataTour="agent-chat"
+                onLinkClick={handleChatLinkClick}
+                onSendMessage={sendUserChatMessage}
               />
             </>
           ) : (
             <div className="gb-inspector">
-              <p className="gb-step-headline">Waiting for an agent walkthrough session…</p>
+              <p className="gb-step-headline">{t.emptyState.waitingRightPane}</p>
             </div>
           )}
         </aside>
       </div>
       ) : null}
+
+      <GuidedTourOverlay
+        open={
+          isTourOpen &&
+          session !== null &&
+          session.agentState !== 'ended' &&
+          !diagramModalOpen &&
+          !linkPreview
+        }
+        steps={tourSteps}
+        stepIndex={activeTourStepIndex}
+        onStepIndexChange={setTourStepIndex}
+        onClose={() => setTourOpen(false)}
+        statusHint={
+          activeTourStep?.id === 'run-next-step' && tourRunStepExecuted
+            ? t.tour.stepExecutedHint
+            : null
+        }
+        onQuickAction={sendUserChatMessage}
+      />
+
+      {linkPreview ? (
+        <LinkPreviewModal
+          url={linkPreview.url}
+          {...(linkPreview.label ? { label: linkPreview.label } : {})}
+          {...(resolvedApi?.fetchLinkPreview
+            ? { onFetchPreview: (url) => resolvedApi.fetchLinkPreview!(url) }
+            : {})}
+          onOpenInGlassbox={(url) => {
+            setViewMode('live');
+            setUrlInput(url);
+            void resolvedApi?.navigateBrowser(url);
+            setLinkPreview(null);
+          }}
+          onOpenExternal={(url) => {
+            if (resolvedApi?.openExternalUrl) {
+              void resolvedApi.openExternalUrl(url);
+            } else if (typeof window !== 'undefined') {
+              window.open(url, '_blank', 'noopener,noreferrer');
+            }
+            setLinkPreview(null);
+          }}
+          onClose={() => setLinkPreview(null)}
+        />
+      ) : null}
     </div>
+  );
+}
+
+export function App(props: AppProps) {
+  return (
+    <I18nProvider>
+      <AppInner {...props} />
+    </I18nProvider>
   );
 }

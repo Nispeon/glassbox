@@ -282,6 +282,7 @@ function createStatefulFakeApi(initialSession: WalkthroughSessionState) {
     sendStepErrorToAgent: vi.fn(async () => {
       throw new Error('not used');
     }),
+    clearStepError: vi.fn(async () => structuredClone(state)),
     endSession: vi.fn(async () => {
       state = { ...state, agentState: 'ended' };
       return structuredClone(state);

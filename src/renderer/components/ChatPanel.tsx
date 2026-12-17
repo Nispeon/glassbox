@@ -1,32 +1,62 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ChatMessage } from '../../core/types.js';
+import { useI18n } from '../i18n/context.js';
+import { ChatMarkdown } from './ChatMarkdown.js';
+import { useCopyFeedback } from './clipboard.js';
 
 export interface ChatPanelProps {
   messages: ChatMessage[];
   disabled?: boolean;
   height?: number;
+  dataTour?: string;
   prefill?: { key: number; text: string } | null;
   onPrefillApplied?: (key: number) => void;
   onSendMessage: (text: string) => void | Promise<void>;
+  onLinkClick?: (url: string, label: string) => void;
 }
-
-const SENDER_LABELS: Record<ChatMessage['sender'], string> = {
-  user: 'You',
-  agent: 'Agent',
-  system: 'System',
-};
 
 const MIN_COMPOSER_HEIGHT_PX = 34;
 const MAX_COMPOSER_HEIGHT_PX = 120;
+
+function ChatMessageBubble({
+  msg,
+  onLinkClick,
+}: {
+  msg: ChatMessage;
+  onLinkClick?: (url: string, label: string) => void;
+}) {
+  const { t } = useI18n();
+  const { copied, copy } = useCopyFeedback();
+
+  return (
+    <div className={`gb-chat-bubble gb-chat-bubble--${msg.sender}`}>
+      <div className="gb-chat-bubble-header">
+        <span className="gb-chat-sender">{t.chat.senders[msg.sender]}</span>
+        <button
+          type="button"
+          className={`gb-chat-copy-btn${copied ? ' gb-chat-copy-btn--copied' : ''}`}
+          aria-label={t.chat.copyMessageAriaLabel}
+          onClick={() => void copy(msg.text)}
+        >
+          {copied ? t.chat.copiedButton : t.chat.copyButton}
+        </button>
+      </div>
+      <ChatMarkdown text={msg.text} {...(onLinkClick ? { onLinkClick } : {})} />
+    </div>
+  );
+}
 
 export function ChatPanel({
   messages,
   disabled = false,
   height,
+  dataTour,
   prefill,
   onPrefillApplied,
   onSendMessage,
+  onLinkClick,
 }: ChatPanelProps) {
+  const { t } = useI18n();
   const [draft, setDraft] = useState('');
   const [focusSeq, setFocusSeq] = useState(0);
   const messagesRef = useRef<HTMLDivElement | null>(null);
@@ -107,22 +137,24 @@ export function ChatPanel({
   return (
     <section
       className="gb-chat"
-      aria-label="Agent chat"
+      aria-label={t.chat.sectionAriaLabel}
+      data-tour={dataTour}
       style={height !== undefined ? { height: `${height}px` } : undefined}
     >
-      <div className="gb-chat-header">Agent Chat</div>
+      <div className="gb-chat-header">{t.chat.header}</div>
 
       <div ref={messagesRef} className="gb-chat-messages" role="log" aria-live="polite">
         {messages.length === 0 ? (
           <div className="gb-chat-bubble gb-chat-bubble--system">
-            Ask a question about this step or request a plan edit.
+            {t.chat.emptyPrompt}
           </div>
         ) : (
           messages.map((msg) => (
-            <div key={msg.id} className={`gb-chat-bubble gb-chat-bubble--${msg.sender}`}>
-              <div className="gb-chat-sender">{SENDER_LABELS[msg.sender]}</div>
-              <div>{msg.text}</div>
-            </div>
+            <ChatMessageBubble
+              key={msg.id}
+              msg={msg}
+              {...(onLinkClick ? { onLinkClick } : {})}
+            />
           ))
         )}
       </div>
@@ -131,9 +163,9 @@ export function ChatPanel({
         <textarea
           ref={inputRef}
           rows={1}
-          aria-label="Message agent"
+          aria-label={t.chat.inputAriaLabel}
           className="gb-chat-input"
-          placeholder={disabled ? 'Walkthrough ended' : 'Ask the agent about this step…'}
+          placeholder={disabled ? t.chat.placeholderEnded : t.chat.placeholderActive}
           value={draft}
           disabled={disabled}
           onChange={(e) => setDraft(e.target.value)}
@@ -144,7 +176,7 @@ export function ChatPanel({
           className="gb-btn gb-btn--primary"
           disabled={disabled || draft.trim().length === 0}
         >
-          Send
+          {t.chat.sendButton}
         </button>
       </form>
     </section>

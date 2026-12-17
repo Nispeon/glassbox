@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useI18n } from '../i18n/context.js';
 import {
   SYNTAX_COLOR_FIELDS,
   SYNTAX_THEME_PRESETS,
@@ -25,6 +26,7 @@ export function DiffThemeControls({
   onChangeColor,
   onResetPreset,
 }: DiffThemeControlsProps) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [draftHexes, setDraftHexes] = useState<Partial<Record<SyntaxPaletteKey, string>>>({});
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -90,7 +92,7 @@ export function DiffThemeControls({
   return (
     <div className="gb-syntax-controls" ref={containerRef}>
       <select
-        aria-label="Syntax theme"
+        aria-label={t.diffTheme.syntaxThemeAriaLabel}
         className="gb-syntax-theme-select"
         value={preference.presetId}
         onChange={(e) => onSelectPreset(e.target.value as SyntaxThemePresetId)}
@@ -112,7 +114,7 @@ export function DiffThemeControls({
         className={`gb-btn gb-btn--sm gb-syntax-colors-btn ${
           open ? 'gb-syntax-colors-btn--open' : ''
         }`}
-        aria-label="Customize syntax colors"
+        aria-label={t.diffTheme.customizeColorsAriaLabel}
         aria-expanded={open}
         onClick={() => setOpen((prev) => !prev)}
       >
@@ -121,24 +123,26 @@ export function DiffThemeControls({
           <span style={{ background: palette.function }} />
           <span style={{ background: palette.string }} />
         </span>
-        <span>Colors</span>
-        {hasActiveOverrides ? <span className="gb-syntax-custom-indicator">Custom</span> : null}
+        <span>{t.diffTheme.colorsButton}</span>
+        {hasActiveOverrides ? (
+          <span className="gb-syntax-custom-indicator">{t.diffTheme.customBadge}</span>
+        ) : null}
       </button>
 
       {open ? (
         <div
           className="gb-syntax-popover"
           role="dialog"
-          aria-label="Syntax theme colors"
+          aria-label={t.diffTheme.dialogAriaLabel}
         >
           <div className="gb-syntax-popover-header">
             <div className="gb-syntax-popover-title-wrap">
               <span className="gb-syntax-popover-title">{activePreset.name}</span>
               {hasActiveOverrides ? (
-                <span className="gb-syntax-custom-indicator">Custom</span>
+                <span className="gb-syntax-custom-indicator">{t.diffTheme.customBadge}</span>
               ) : null}
             </div>
-            <span className="gb-syntax-popover-subtitle">Live token &amp; diff tint editor</span>
+            <span className="gb-syntax-popover-subtitle">{t.diffTheme.popoverSubtitle}</span>
           </div>
 
           <div className="gb-syntax-color-grid">
@@ -152,14 +156,14 @@ export function DiffThemeControls({
                     <input
                       type="color"
                       className="gb-syntax-color-picker"
-                      aria-label={`${field.label} color`}
+                      aria-label={t.diffTheme.colorInputAriaLabel(field.label)}
                       value={currentHex}
                       onChange={(e) => onChangeColor(field.key, e.target.value.toLowerCase())}
                     />
                     <input
                       type="text"
                       className="gb-syntax-hex-input"
-                      aria-label={`${field.label} hex`}
+                      aria-label={t.diffTheme.hexInputAriaLabel(field.label)}
                       value={hexValue}
                       maxLength={7}
                       spellCheck={false}
@@ -179,14 +183,14 @@ export function DiffThemeControls({
               disabled={!hasActiveOverrides}
               onClick={onResetPreset}
             >
-              Reset preset
+              {t.diffTheme.resetPresetButton}
             </button>
             <button
               type="button"
               className="gb-btn gb-btn--sm gb-btn--primary"
               onClick={() => setOpen(false)}
             >
-              Close
+              {t.diffTheme.closeButton}
             </button>
           </div>
         </div>

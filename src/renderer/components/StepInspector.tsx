@@ -1,17 +1,19 @@
 import { useEffect, useMemo, useState } from 'react';
 import { resolveStepDiagram } from '../../core/diagram.js';
 import type { ElementLocator, StepAction, WalkthroughSessionState } from '../../core/types.js';
+import { useI18n } from '../i18n/context.js';
+import type { TranslationCatalog } from '../i18n/types.js';
 import { FlowDiagram } from './FlowDiagram.js';
 import { NetworkDrawer } from './NetworkDrawer.js';
 
-function formatLocatorLabel(locator: ElementLocator): string {
+function formatLocatorLabel(locator: ElementLocator, placeholderPrefix: string): string {
   switch (locator.by) {
     case 'role':
       return locator.name ? `${locator.role} "${locator.name}"` : locator.role;
     case 'label':
       return `"${locator.label}"`;
     case 'placeholder':
-      return `placeholder "${locator.placeholder}"`;
+      return `${placeholderPrefix} "${locator.placeholder}"`;
     case 'text':
       return `"${locator.text}"`;
     case 'testId':
@@ -21,51 +23,63 @@ function formatLocatorLabel(locator: ElementLocator): string {
   }
 }
 
-function formatActionPill(action: StepAction): { verb: string; detail: string } {
+function formatActionPill(
+  action: StepAction,
+  actionsCopy: TranslationCatalog['stepInspector']['actions'],
+): { verb: string; detail: string } {
   switch (action.type) {
     case 'goto':
-      return { verb: 'Go to', detail: action.url };
+      return { verb: actionsCopy.gotoVerb, detail: action.url };
     case 'click':
-      return { verb: 'Click', detail: formatLocatorLabel(action.locator) };
+      return {
+        verb: actionsCopy.clickVerb,
+        detail: formatLocatorLabel(action.locator, actionsCopy.placeholderPrefix),
+      };
     case 'fill':
       return {
-        verb: 'Fill',
-        detail: `${formatLocatorLabel(action.locator)} → ${action.value}`,
+        verb: actionsCopy.fillVerb,
+        detail: `${formatLocatorLabel(action.locator, actionsCopy.placeholderPrefix)} → ${action.value}`,
       };
     case 'select':
       return {
-        verb: 'Select',
-        detail: `${formatLocatorLabel(action.locator)} → ${action.value}`,
+        verb: actionsCopy.selectVerb,
+        detail: `${formatLocatorLabel(action.locator, actionsCopy.placeholderPrefix)} → ${action.value}`,
       };
     case 'press':
       return {
-        verb: 'Press',
+        verb: actionsCopy.pressVerb,
         detail: action.locator
-          ? `${action.key} on ${formatLocatorLabel(action.locator)}`
+          ? actionsCopy.pressOn(
+              action.key,
+              formatLocatorLabel(action.locator, actionsCopy.placeholderPrefix),
+            )
           : action.key,
       };
     case 'wait':
       return {
-        verb: 'Wait',
+        verb: actionsCopy.waitVerb,
         detail: action.locator
-          ? `for ${formatLocatorLabel(action.locator)}`
+          ? actionsCopy.waitFor(formatLocatorLabel(action.locator, actionsCopy.placeholderPrefix))
           : `${action.ms ?? 0}ms`,
       };
     case 'assert': {
       const state = action.state ?? 'visible';
-      const suffix = action.textContains ? ` containing "${action.textContains}"` : '';
       return {
-        verb: 'Assert',
-        detail: `${state} ${formatLocatorLabel(action.locator)}${suffix}`,
+        verb: actionsCopy.assertVerb,
+        detail: actionsCopy.assertDetail(
+          state,
+          formatLocatorLabel(action.locator, actionsCopy.placeholderPrefix),
+          action.textContains,
+        ),
       };
     }
-    case 'highlight':
+    case 'highlight': {
+      const target = formatLocatorLabel(action.locator, actionsCopy.placeholderPrefix);
       return {
-        verb: 'Highlight',
-        detail: action.label
-          ? `${formatLocatorLabel(action.locator)} — ${action.label}`
-          : formatLocatorLabel(action.locator),
+        verb: actionsCopy.highlightVerb,
+        detail: action.label ? `${target} — ${action.label}` : target,
       };
+    }
   }
 }
 
@@ -73,15 +87,20 @@ export interface StepInspectorProps {
   session: WalkthroughSessionState;
   diagramModalOpen: boolean;
   onDiagramModalOpenChange: (open: boolean) => void;
+  forceNetworkOpen?: boolean;
   onSendErrorToAgent?: (stepIndex: number) => void;
+  onClearStepError?: (stepIndex: number) => void;
 }
 
 export function StepInspector({
   session,
   diagramModalOpen,
   onDiagramModalOpenChange,
+  forceNetworkOpen = false,
   onSendErrorToAgent,
+  onClearStepError,
 }: StepInspectorProps) {
+  const { t } = useI18n();
   const inspectedIndex =
     session.viewingSnapshotIndex !== null
       ? session.viewingSnapshotIndex
@@ -109,24 +128,24 @@ export function StepInspector({
   if (!step) {
     return (
       <div className="gb-inspector">
-        <p className="gb-step-headline">No walkthrough steps defined.</p>
+        <p className="gb-step-headline">{t.stepInspector.noStepsDefined}</p>
       </div>
     );
   }
+
+  const isPreview =
+    session.currentStepIndex === -1 && session.viewingSnapshotIndex === null;
 
   return (
     <div className="gb-inspector">
       <div className="gb-step-header">
         <span className="gb-step-kicker">
-          Step {inspectedIndex + 1} of {session.steps.length}
-          {session.currentStepIndex === -1 && session.viewingSnapshotIndex === null
-            ? ' · Preview'
-            : ''}
+          {t.stepInspector.stepKicker(inspectedIndex + 1, session.steps.length, isPreview)}
         </span>
         <h2 className="gb-step-title">{step.spec.title}</h2>
         <p className="gb-step-headline">{step.spec.headline}</p>
         {(() => {
-          const pill = formatActionPill(step.spec.action);
+          const pill = formatActionPill(step.spec.action, t.stepInspector.actions);
           return (
             <div className="gb-action-pill" data-testid="step-action-pill">
               <span className="gb-action-pill-verb">{pill.verb}</span>
@@ -138,32 +157,39 @@ export function StepInspector({
         })()}
       </div>
 
-      {step.status === 'failed' ? (
+      {step.status === 'failed' || step.error !== undefined ? (
         <div className="gb-error-alert" role="alert">
           <div className="gb-error-alert-text">
-            {step.error ?? 'Step execution failed.'}
+            {step.error ?? t.stepInspector.stepExecutionFailed}
           </div>
-          <div>
+          <div className="gb-error-actions">
             <button
               type="button"
               className="gb-btn gb-btn--sm gb-btn--danger"
               onClick={() => onSendErrorToAgent?.(inspectedIndex)}
             >
-              Send error to agent
+              {t.stepInspector.sendErrorToAgentButton}
+            </button>
+            <button
+              type="button"
+              className="gb-btn gb-btn--sm"
+              onClick={() => onClearStepError?.(inspectedIndex)}
+            >
+              {t.stepInspector.clearErrorButton}
             </button>
           </div>
         </div>
       ) : null}
 
       {diagramLayout ? (
-        <div className="gb-drawer">
+        <div className="gb-drawer" data-tour="flow-diagram">
           <button
             type="button"
             className="gb-drawer-toggle"
             aria-expanded={diagramOpen}
             onClick={() => setDiagramOpen((prev) => !prev)}
           >
-            <span>Animated Flow Diagram</span>
+            <span>{t.stepInspector.animatedFlowDiagramToggle}</span>
             <span aria-hidden="true">{diagramOpen ? '▾' : '▸'}</span>
           </button>
 
@@ -179,7 +205,7 @@ export function StepInspector({
         </div>
       ) : null}
 
-      <NetworkDrawer step={step} />
+      <NetworkDrawer step={step} forceOpen={forceNetworkOpen} />
 
       <div className="gb-drawer">
         <button
@@ -188,14 +214,14 @@ export function StepInspector({
           aria-expanded={explanationOpen}
           onClick={() => setExplanationOpen((prev) => !prev)}
         >
-          <span>Written Explanation</span>
+          <span>{t.stepInspector.writtenExplanationToggle}</span>
           <span aria-hidden="true">{explanationOpen ? '▾' : '▸'}</span>
         </button>
 
         {explanationOpen ? (
           <div className="gb-drawer-body">
             <p className="gb-explanation-text">
-              {step.spec.explanation ?? 'No detailed written explanation for this step.'}
+              {step.spec.explanation ?? t.stepInspector.noWrittenExplanation}
             </p>
           </div>
         ) : null}
