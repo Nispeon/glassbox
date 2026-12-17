@@ -50,7 +50,7 @@ function AppInner({
   liveViewport,
   tourOpen,
   onTourOpenChange,
-  tourAutoAdvanceDelayMs = 1800,
+  tourAutoAdvanceDelayMs = 900,
 }: AppProps) {
   const { locale, setLocale, t } = useI18n();
   const resolvedApi = api ?? (typeof window !== 'undefined' ? window.glassbox : undefined);
@@ -70,7 +70,7 @@ function AppInner({
   const [internalTourOpen, setInternalTourOpen] = useState(false);
   const [tourStepIndex, setTourStepIndex] = useState(0);
   const [tourRunStepExecuted, setTourRunStepExecuted] = useState(false);
-  const [tourChatDualCutout, setTourChatDualCutout] = useState(false);
+  const [tourChatActionTriggered, setTourChatActionTriggered] = useState(false);
   const [linkPreview, setLinkPreview] = useState<{ url: string; label?: string } | null>(null);
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -111,7 +111,7 @@ function AppInner({
 
   const tourSteps = useMemo(() => {
     const base = getGuidedTourSteps(Boolean(session?.codeWalkthrough), t.tour.steps);
-    if (!tourChatDualCutout) {
+    if (!tourChatActionTriggered) {
       return base;
     }
     return base.map((step) =>
@@ -119,7 +119,7 @@ function AppInner({
         ? { ...step, secondaryTargetSelector: '[data-tour="live-viewport"]' }
         : step,
     );
-  }, [session?.codeWalkthrough, t.tour.steps, tourChatDualCutout]);
+  }, [session?.codeWalkthrough, t.tour.steps, tourChatActionTriggered]);
 
   const activeTourStepIndex =
     tourSteps.length > 0 ? Math.min(Math.max(0, tourStepIndex), tourSteps.length - 1) : 0;
@@ -132,7 +132,7 @@ function AppInner({
 
   useEffect(() => {
     if (!isTourOpen || activeTourStep?.id !== 'agent-chat') {
-      setTourChatDualCutout(false);
+      setTourChatActionTriggered(false);
     }
   }, [isTourOpen, activeTourStep?.id]);
 
@@ -339,13 +339,18 @@ function AppInner({
     };
   }, [resolvedApi, viewMode, invokeNavAction]);
 
+  const tourNeedsLiveBrowser =
+    isTourOpen &&
+    (activeTourStep?.id === 'run-next-step' ||
+      (activeTourStep?.id === 'agent-chat' && tourChatActionTriggered));
+
   const isLiveBrowserVisible =
     session !== null &&
     viewMode === 'live' &&
     session.viewingSnapshotIndex === null &&
-    !isTourOpen &&
     !diagramModalOpen &&
-    !linkPreview;
+    !linkPreview &&
+    (!isTourOpen || tourNeedsLiveBrowser);
 
   const tourPreviewStep = useMemo(() => {
     if (!session) return null;
@@ -359,18 +364,72 @@ function AppInner({
     return current ?? session.steps[0] ?? null;
   }, [session]);
 
+  const pushBrowserBounds = useCallback(
+    (visible: boolean) => {
+      if (!resolvedApi) return;
+      const el = viewportRef.current;
+      const rect = el?.getBoundingClientRect();
+      return resolvedApi.setBrowserBounds({
+        x: Math.round(rect?.left ?? 0),
+        y: Math.round(rect?.top ?? 0),
+        width: Math.round(rect?.width ?? 0),
+        height: Math.round(rect?.height ?? 0),
+        visible,
+      });
+    },
+    [resolvedApi],
+  );
+
   const syncBrowserBounds = useCallback(() => {
-    if (!resolvedApi) return;
-    const el = viewportRef.current;
-    const rect = el?.getBoundingClientRect();
-    void resolvedApi.setBrowserBounds({
-      x: Math.round(rect?.left ?? 0),
-      y: Math.round(rect?.top ?? 0),
-      width: Math.round(rect?.width ?? 0),
-      height: Math.round(rect?.height ?? 0),
-      visible: isLiveBrowserVisible,
-    });
-  }, [resolvedApi, isLiveBrowserVisible]);
+    void pushBrowserBounds(isLiveBrowserVisible);
+  }, [pushBrowserBounds, isLiveBrowserVisible]);
+
+  const sendUserChatMessage = useCallback(
+    (text: string) => {
+      if (!resolvedApi || !session || session.agentState === 'ended') return;
+      const isTourAgentChat = isTourOpen && activeTourStep?.id === 'agent-chat';
+      const shouldShowLiveBrowserBeforeSend =
+        isTourAgentChat &&
+        viewMode === 'live' &&
+        session.viewingSnapshotIndex === null &&
+        !diagramModalOpen &&
+        !linkPreview;
+
+      if (isTourAgentChat) {
+        setTourChatActionTriggered(true);
+      }
+
+      const dispatchMessage = () => {
+        void resolvedApi.postUserMessage(session.sessionId, text).then((msg) => {
+          if (!mountedRef.current) return;
+          setSession((prev) => appendChatMessage(prev, msg));
+        });
+      };
+
+      if (shouldShowLiveBrowserBeforeSend) {
+        // Ensure Electron unhides WebContentsView and resumes its compositor before the agent acts.
+        void Promise.resolve(pushBrowserBounds(true))
+          .catch(() => undefined)
+          .then(() => {
+            if (!mountedRef.current) return;
+            dispatchMessage();
+          });
+        return;
+      }
+
+      dispatchMessage();
+    },
+    [
+      resolvedApi,
+      session,
+      isTourOpen,
+      activeTourStep?.id,
+      viewMode,
+      diagramModalOpen,
+      linkPreview,
+      pushBrowserBounds,
+    ],
+  );
 
   useEffect(() => {
     syncBrowserBounds();
@@ -769,7 +828,7 @@ function AppInner({
                 </div>
               </>
             ) : liveViewport === undefined ? (
-              isTourOpen ? (
+              isTourOpen && !tourNeedsLiveBrowser && viewMode === 'live' ? (
                 <div className="gb-snapshot-body gb-tour-preview-body">
                   {tourPreviewStep?.snapshot?.screenshotDataUrl ? (
                     <img
@@ -864,15 +923,7 @@ function AppInner({
                 height={chatHeight}
                 dataTour="agent-chat"
                 onLinkClick={handleChatLinkClick}
-                onSendMessage={(text) => {
-                  if (!resolvedApi) return;
-                  if (isTourOpen && activeTourStep?.id === 'agent-chat') {
-                    setTourChatDualCutout(true);
-                  }
-                  void resolvedApi
-                    .postUserMessage(session.sessionId, text)
-                    .then((msg) => setSession((prev) => appendChatMessage(prev, msg)));
-                }}
+                onSendMessage={sendUserChatMessage}
               />
             </>
           ) : (
@@ -901,15 +952,7 @@ function AppInner({
             ? t.tour.stepExecutedHint
             : null
         }
-        onQuickAction={(message) => {
-          if (!resolvedApi || !session || session.agentState === 'ended') return;
-          if (isTourOpen && activeTourStep?.id === 'agent-chat') {
-            setTourChatDualCutout(true);
-          }
-          void resolvedApi
-            .postUserMessage(session.sessionId, message)
-            .then((msg) => setSession((prev) => appendChatMessage(prev, msg)));
-        }}
+        onQuickAction={sendUserChatMessage}
       />
 
       {linkPreview ? (

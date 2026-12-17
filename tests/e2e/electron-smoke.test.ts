@@ -126,7 +126,7 @@ describe('Electron E2E smoke test', () => {
     runtimeDir = mkdtempSync(path.join(tmpdir(), 'glassbox-e2e-'));
 
     electronApp = await electron.launch({
-      args: [PACKAGE_ROOT, '--no-sandbox'],
+      args: [PACKAGE_ROOT, '--no-sandbox', `--user-data-dir=${path.join(runtimeDir, 'user-data')}`],
       env: {
         ...process.env,
         GLASSBOX_RUNTIME_DIR: runtimeDir,

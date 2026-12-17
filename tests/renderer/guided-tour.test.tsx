@@ -351,19 +351,30 @@ describe('Guided Product Tour', () => {
     });
     expect(screen.getByRole('img', { name: /load checkout preview/i })).toBeInTheDocument();
 
-    // Step 2: Run a live step -> spotlights [data-tour="left-pane"]
+    // Step 2: Run a live step -> spotlights [data-tour="left-pane"] and keeps WebContentsView LIVE
     await user.click(within(dialog).getByRole('button', { name: /^next$/i }));
     expect(within(dialog).getByText('GUIDED TOUR · STEP 2 OF 7')).toBeInTheDocument();
     expect(within(dialog).getByText('Run a live step')).toBeInTheDocument();
     expect(document.querySelector('[data-tour="left-pane"]')).not.toBeNull();
+    await waitFor(() => {
+      expect(api.setBrowserBounds).toHaveBeenLastCalledWith(
+        expect.objectContaining({ visible: true }),
+      );
+    });
+    expect(screen.queryByRole('img', { name: /load checkout preview/i })).not.toBeInTheDocument();
 
-    // Click REAL "Run next step" -> runs step & auto-advances to Step 3 (flow-diagram)
+    // Click REAL "Run next step" -> runs step & auto-advances to Step 3 (flow-diagram), hiding WebContentsView again
     await user.click(screen.getByRole('button', { name: /run next step/i }));
     expect(api.runNextStep).toHaveBeenCalledWith('sess-tour-1');
     await waitFor(() => {
       expect(within(dialog).getByText('GUIDED TOUR · STEP 3 OF 7')).toBeInTheDocument();
     });
     expect(within(dialog).getByText('Explore the animated backend flow')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(api.setBrowserBounds).toHaveBeenLastCalledWith(
+        expect.objectContaining({ visible: false }),
+      );
+    });
 
     // Step 3: Expand diagram pauses the tour while modal is open; Escape closes ONLY modal & resumes on Step 3!
     await user.click(screen.getByRole('button', { name: /expand diagram/i }));
@@ -390,16 +401,31 @@ describe('Guided Product Tour', () => {
       expect(networkBtn).toHaveAttribute('aria-expanded', 'true');
     });
 
-    // Step 5: Agent Chat -> 1-click quick action sends "test invalid promo" & typing ArrowRight/ArrowLeft in textarea does not move tour
+    // Step 5: Agent Chat -> hidden before action, then live WebContentsView BEFORE sending "test invalid promo"
     await user.click(within(dialog).getByRole('button', { name: /^next$/i }));
     expect(within(dialog).getByText('GUIDED TOUR · STEP 5 OF 7')).toBeInTheDocument();
     expect(within(dialog).getByText('Chat live with the agent')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(api.setBrowserBounds).toHaveBeenLastCalledWith(
+        expect.objectContaining({ visible: false }),
+      );
+    });
 
+    const boundsCallsBeforeAction = vi.mocked(api.setBrowserBounds).mock.calls.length;
     const quickActionBtn = within(dialog).getByRole('button', {
       name: /try: "test invalid promo"/i,
     });
     await user.click(quickActionBtn);
+    await waitFor(() => {
+      expect(api.setBrowserBounds).toHaveBeenLastCalledWith(
+        expect.objectContaining({ visible: true }),
+      );
+    });
     expect(api.postUserMessage).toHaveBeenCalledWith('sess-tour-1', 'test invalid promo');
+    const firstVisibleCallOrder =
+      vi.mocked(api.setBrowserBounds).mock.invocationCallOrder[boundsCallsBeforeAction]!;
+    const postMsgCallOrder = vi.mocked(api.postUserMessage).mock.invocationCallOrder[0]!;
+    expect(firstVisibleCallOrder).toBeLessThan(postMsgCallOrder);
     expect(await screen.findByText('test invalid promo')).toBeInTheDocument();
 
     const chatInput = screen.getByRole('textbox', { name: /message agent/i });
@@ -576,19 +602,33 @@ describe('Guided Product Tour', () => {
     );
     expect(within(dialog).getByText('GUIDED TOUR · STEP 5 OF 7')).toBeInTheDocument();
 
-    // Initially 1 cutout around agent-chat, popover parked to the left
+    // Initially 1 cutout around agent-chat, WebContentsView hidden, popover parked to the left
     await waitFor(() => {
       expect(dialog.querySelectorAll('.gb-tour-cutout')).toHaveLength(1);
+    });
+    await waitFor(() => {
+      expect(api.setBrowserBounds).toHaveBeenLastCalledWith(
+        expect.objectContaining({ visible: false }),
+      );
     });
     const popover = dialog.querySelector('.gb-tour-popover') as HTMLElement;
     expect(popover).toHaveAttribute('data-placement', 'left');
 
-    // Click quick action -> dual cutout activates (agent-chat + live-viewport), popover moves to top above chat!
+    // Click quick action -> WebContentsView unhides live, dual cutout activates (agent-chat + live-viewport), popover moves to top above chat without overlapping viewport!
     await user.click(within(dialog).getByRole('button', { name: /try: "test invalid promo"/i }));
     await waitFor(() => {
       expect(dialog.querySelectorAll('.gb-tour-cutout')).toHaveLength(2);
     });
+    await waitFor(() => {
+      expect(api.setBrowserBounds).toHaveBeenLastCalledWith(
+        expect.objectContaining({ visible: true }),
+      );
+    });
     expect(popover).toHaveAttribute('data-placement', 'top');
+    const popoverLeft = Number.parseFloat(popover.style.left);
+    const popoverTop = Number.parseFloat(popover.style.top);
+    expect(popoverLeft).toBeGreaterThanOrEqual(831);
+    expect(popoverTop).toBeLessThan(510);
 
     const backdrop = screen.getByTestId('guided-tour-backdrop');
     expect(backdrop).toHaveAttribute('fill-rule', 'evenodd');
