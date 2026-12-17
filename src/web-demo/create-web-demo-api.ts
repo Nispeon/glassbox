@@ -335,6 +335,10 @@ export function createWebDemoApi(opts: WebDemoApiOptions): WebDemoApi {
       return msg;
     },
 
+    async clearStepError(sessionId: string, stepIndex?: number): Promise<WalkthroughSessionState> {
+      return engine.clearStepError(sessionId, stepIndex);
+    },
+
     async endSession(sessionId: string): Promise<WalkthroughSessionState> {
       for (const timer of pendingReplyTimers) {
         clearTimeout(timer);

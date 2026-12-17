@@ -578,6 +578,13 @@ textarea {
   word-break: break-word;
 }
 
+.gb-error-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 /* Drawers */
 .gb-drawer {
   border: 1px solid var(--border);

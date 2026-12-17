@@ -67,6 +67,7 @@ function createFakeApi(session: WalkthroughSessionState): GlassboxApi {
       text: 'err',
       timestamp: Date.now(),
     })),
+    clearStepError: vi.fn(async () => session),
     endSession: vi.fn(async () => session),
     resetBrowserSession: vi.fn(async () => undefined),
     navigateBrowser: vi.fn(async () => undefined),

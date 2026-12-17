@@ -74,6 +74,7 @@ export interface StepInspectorProps {
   diagramModalOpen: boolean;
   onDiagramModalOpenChange: (open: boolean) => void;
   onSendErrorToAgent?: (stepIndex: number) => void;
+  onClearStepError?: (stepIndex: number) => void;
 }
 
 export function StepInspector({
@@ -81,6 +82,7 @@ export function StepInspector({
   diagramModalOpen,
   onDiagramModalOpenChange,
   onSendErrorToAgent,
+  onClearStepError,
 }: StepInspectorProps) {
   const inspectedIndex =
     session.viewingSnapshotIndex !== null
@@ -138,18 +140,25 @@ export function StepInspector({
         })()}
       </div>
 
-      {step.status === 'failed' ? (
+      {step.status === 'failed' || step.error !== undefined ? (
         <div className="gb-error-alert" role="alert">
           <div className="gb-error-alert-text">
             {step.error ?? 'Step execution failed.'}
           </div>
-          <div>
+          <div className="gb-error-actions">
             <button
               type="button"
               className="gb-btn gb-btn--sm gb-btn--danger"
               onClick={() => onSendErrorToAgent?.(inspectedIndex)}
             >
               Send error to agent
+            </button>
+            <button
+              type="button"
+              className="gb-btn gb-btn--sm"
+              onClick={() => onClearStepError?.(inspectedIndex)}
+            >
+              Clear error
             </button>
           </div>
         </div>

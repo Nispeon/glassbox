@@ -277,6 +277,7 @@ const IPC_HANDLE_CHANNELS = [
   'glassbox:export-code-walkthrough',
   'glassbox:post-user-message',
   'glassbox:send-step-error',
+  'glassbox:clear-step-error',
   'glassbox:end-session',
   'glassbox:reset-browser-session',
   'glassbox:navigate-browser',
@@ -373,6 +374,9 @@ function registerIpcHandlers(
   );
   ipcMain.handle('glassbox:send-step-error', (_e, sessionId: string, stepIndex: number) =>
     engine.sendStepErrorToAgent(sessionId, stepIndex),
+  );
+  ipcMain.handle('glassbox:clear-step-error', (_e, sessionId: string, stepIndex?: number) =>
+    engine.clearStepError(sessionId, stepIndex),
   );
   ipcMain.handle('glassbox:end-session', (_e, sessionId: string) => engine.endSession(sessionId));
   ipcMain.handle('glassbox:reset-browser-session', () => browser.resetSession());

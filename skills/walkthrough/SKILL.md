@@ -44,7 +44,7 @@ Give a product-minded, visual developer a crisp, step-by-step live browser tour 
      - **`status: "message"`**: Read the user's message and the attached `context` (active step, `activeCodeStop`, URL, captured network/WebSocket/console logs, errors).
        - If they ask a question, inspect the codebase if needed and answer concisely via `walkthrough_reply` (`Agent Chat` renders Markdown—fenced code blocks, inline code, lists, headings, blockquotes, bold, and links—so format technical answers cleanly).
        - If they ask to test an edge case off-script or want to see where something lives on screen, use `browser_click` / `browser_fill` / `browser_navigate` / `browser_highlight` (supports single `locator` or multiple `targets`) / `browser_clear_highlight` / `browser_snapshot`, then explain what happened via `walkthrough_reply`.
-       - If a step failed or they want a new/updated step, code stop, or diagram, patch the live walkthrough via `walkthrough_edit_plan`, `code_walkthrough_edit`, or `diagram_update`, then reply via `walkthrough_reply`.
+       - If a step failed or they want a new/updated step, code stop, or diagram, patch the live walkthrough via `walkthrough_edit_plan`, `walkthrough_clear_error` (once a step failure is resolved), `code_walkthrough_edit`, or `diagram_update`, then reply via `walkthrough_reply`.
        - Then call `walkthrough_await_user` again to keep listening.
      - **`status: "still_waiting"`**: The user is still inspecting—quietly call `walkthrough_await_user` again.
      - **`status: "idle_paused"`** or **`status: "ended"`**: Exit the loop cleanly and let the user know the walkthrough is paused/ended (and they can ask you to reconnect anytime).

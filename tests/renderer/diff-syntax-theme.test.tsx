@@ -223,6 +223,7 @@ function makeFakeApi(session: WalkthroughSessionState): GlassboxApi {
     sendStepErrorToAgent: vi.fn(async () => {
       throw new Error('not used');
     }),
+    clearStepError: vi.fn(async () => structuredClone(state)),
     endSession: vi.fn(async () => structuredClone(state)),
     resetBrowserSession: vi.fn(async () => undefined),
     navigateBrowser: vi.fn(async () => undefined),

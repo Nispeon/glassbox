@@ -48,6 +48,9 @@ const api: GlassboxApi = {
   sendStepErrorToAgent: (sessionId: string, stepIndex: number): Promise<ChatMessage> =>
     ipcRenderer.invoke('glassbox:send-step-error', sessionId, stepIndex),
 
+  clearStepError: (sessionId: string, stepIndex?: number): Promise<WalkthroughSessionState> =>
+    ipcRenderer.invoke('glassbox:clear-step-error', sessionId, stepIndex),
+
   endSession: (sessionId: string) => ipcRenderer.invoke('glassbox:end-session', sessionId),
 
   resetBrowserSession: () => ipcRenderer.invoke('glassbox:reset-browser-session'),

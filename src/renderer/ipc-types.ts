@@ -41,6 +41,7 @@ export interface GlassboxApi {
   ): Promise<CodeWalkthroughExportResult>;
   postUserMessage(sessionId: string, text: string): Promise<ChatMessage>;
   sendStepErrorToAgent(sessionId: string, stepIndex: number): Promise<ChatMessage>;
+  clearStepError(sessionId: string, stepIndex?: number): Promise<WalkthroughSessionState>;
   endSession(sessionId: string): Promise<WalkthroughSessionState>;
   resetBrowserSession(): Promise<void>;
   navigateBrowser(url: string): Promise<void>;
