@@ -78,6 +78,8 @@ function AppInner({
   const isEditingUrlRef = useRef(false);
   const lastSessionIdRef = useRef<string | null>(null);
   const prevTourOpenRef = useRef(false);
+  const isTourOpenRef = useRef(false);
+  const setTourOpenRef = useRef<(next: boolean) => void>(() => undefined);
   const tourRunStepBaselineRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
 
@@ -105,9 +107,13 @@ function AppInner({
   useEffect(() => {
     if (isTourOpen && !prevTourOpenRef.current) {
       setTourStepIndex(0);
+      setCodeDrawerOpen(false);
     }
     prevTourOpenRef.current = isTourOpen;
   }, [isTourOpen]);
+
+  isTourOpenRef.current = isTourOpen;
+  setTourOpenRef.current = setTourOpen;
 
   const tourSteps = useMemo(() => {
     const base = getGuidedTourSteps(Boolean(session?.codeWalkthrough), t.tour.steps);
@@ -191,10 +197,12 @@ function AppInner({
   );
 
   useEffect(() => {
-    if (isTourOpen && activeTourStep?.id === 'code-diff-stage' && codeDrawerOpen) {
-      setTourOpen(false);
+    if (isTourOpen && activeTourStep?.id === 'code-diff-stage') {
+      // Ensure any carried-over Code Walkthrough drawer is closed on entering Step 7 so
+      // the diff stage is unobstructed and only an explicit interaction in Step 7 finishes the tour.
+      setCodeDrawerOpen(false);
     }
-  }, [isTourOpen, activeTourStep?.id, codeDrawerOpen, setTourOpen]);
+  }, [isTourOpen, activeTourStep?.id]);
 
   useEffect(() => {
     if (isTourOpen && session?.agentState === 'ended') {
@@ -211,8 +219,8 @@ function AppInner({
         setViewMode('live');
         setCodeDrawerOpen(false);
         setLinkPreview(null);
-        if (hadSession && isTourOpen) {
-          setTourOpen(false);
+        if (hadSession && isTourOpenRef.current) {
+          setTourOpenRef.current(false);
         }
         return;
       }
@@ -233,7 +241,7 @@ function AppInner({
         setCodeDrawerOpen(false);
       }
     },
-    [isTourOpen, setTourOpen],
+    [],
   );
 
   useEffect(() => {

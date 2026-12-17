@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { WalkthroughPlan, WalkthroughSessionState } from '../../src/core/types.js';
@@ -947,5 +947,132 @@ describe('Glassbox Renderer App', () => {
 
     expect(api.browserGoBack).toHaveBeenCalledTimes(2);
     expect(api.browserReload).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the Guided Tour open on Step 7 when switching from Step 6 to Code Walkthrough even if Diagram & Chat was previously open, and finishes only on Step 7 interaction or Finish', async () => {
+    const user = userEvent.setup();
+    const baseSession = makeSession({ currentStepIndex: 0 });
+    const session: WalkthroughSessionState = {
+      ...baseSession,
+      plan: {
+        ...baseSession.plan,
+        prRef: 'demo/express-checkout',
+      },
+      codeWalkthrough: {
+        plan: {
+          title: 'Checkout Diff',
+          summary: 'Adds promo validation.',
+          stops: [
+            {
+              id: 'stop-1',
+              title: 'Validate promo code',
+              tag: 'key-change',
+              summary: 'Normalizes promo input.',
+              hunks: [{ file: 'src/server/routes/promo.ts', startLine: 10, endLine: 13 }],
+            },
+          ],
+        },
+        stops: [
+          {
+            id: 'stop-1',
+            title: 'Validate promo code',
+            tag: 'key-change',
+            summary: 'Normalizes promo input.',
+            hunks: [
+              {
+                file: 'src/server/routes/promo.ts',
+                status: 'modified',
+                startLine: 10,
+                endLine: 13,
+                source: 'git-diff',
+                hunks: [
+                  {
+                    header: '@@ -10,2 +10,3 @@',
+                    oldStart: 10,
+                    oldLines: 2,
+                    newStart: 10,
+                    newLines: 3,
+                    lines: [
+                      { type: 'context', content: 'function applyPromo(code) {', oldLine: 10, newLine: 10 },
+                      { type: 'add', content: '  return code.trim().toUpperCase();', newLine: 11 },
+                      { type: 'context', content: '}', oldLine: 11, newLine: 12 },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+        selectedStopIndex: 0,
+        reviewedStopIds: [],
+        uncoveredFiles: [],
+        coverage: { totalFiles: 1, coveredFiles: 1 },
+      },
+    };
+
+    const { api } = createFakeApi(session);
+    vi.mocked(api.postUserMessage).mockImplementation(async (_sid, text) => ({
+      id: `msg-${text}`,
+      sender: 'user',
+      text,
+      timestamp: 1_700_000_001_000,
+    }));
+
+    render(<App api={api} tourAutoAdvanceDelayMs={0} />);
+
+    // Pre-open Diagram & Chat in Code Walkthrough, then switch back to Live before starting the tour
+    await user.click(await screen.findByRole('tab', { name: /code walkthrough/i }));
+    const diagramChatBtn = screen.getByRole('button', { name: /diagram & chat/i });
+    await user.click(diagramChatBtn);
+    expect(diagramChatBtn).toHaveAttribute('aria-expanded', 'true');
+    await user.click(screen.getByRole('tab', { name: /live walkthrough/i }));
+
+    // Start Guided Tour, step to Step 5 (agent-chat), trigger off-script chat, then advance to Step 6 (code-tab)
+    await user.click(screen.getByRole('button', { name: /guided tour/i }));
+    const dialog = await screen.findByRole('dialog', { name: /glassbox guided tour/i });
+
+    await user.click(within(dialog).getByRole('button', { name: /go to step 5: chat live with the agent/i }));
+    expect(within(dialog).getByText('GUIDED TOUR · STEP 5 OF 7')).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole('button', { name: /try: "test invalid promo"/i }));
+    expect(await screen.findByText('test invalid promo')).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole('button', { name: /^next$/i }));
+    expect(within(dialog).getByText('GUIDED TOUR · STEP 6 OF 7')).toBeInTheDocument();
+
+    // Switch to Code Walkthrough in Step 6 -> Step 7 must stay open & visible with the drawer closed
+    await user.click(screen.getByRole('tab', { name: /code walkthrough/i }));
+    await waitFor(() => {
+      expect(within(dialog).getByText('GUIDED TOUR · STEP 7 OF 7')).toBeInTheDocument();
+    });
+    expect(within(dialog).getByText('Select lines like GitHub')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /diagram & chat/i })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+
+    // Interacting with a diff line in Step 7 opens Diagram & Chat with prefilled line reference and finishes the tour
+    await user.click(screen.getByRole('button', { name: 'Select line 11' }));
+    await user.click(screen.getByRole('button', { name: /ask agent about l11/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: /glassbox guided tour/i })).not.toBeInTheDocument();
+    });
+    const cwChatInput = (await screen.findByRole('textbox', {
+      name: /message agent/i,
+    })) as HTMLTextAreaElement;
+    expect(cwChatInput.value).toContain('Regarding src/server/routes/promo.ts:L11:');
+
+    // Re-open the tour after Step 7 left the drawer open: advancing Step 6 -> Step 7 via Next still stays open and closes on Finish
+    await user.click(screen.getByRole('button', { name: /guided tour/i }));
+    const secondDialog = await screen.findByRole('dialog', { name: /glassbox guided tour/i });
+    await user.click(
+      within(secondDialog).getByRole('button', { name: /go to step 6: switch to code walkthrough/i }),
+    );
+    await user.click(within(secondDialog).getByRole('button', { name: /^next$/i }));
+    await waitFor(() => {
+      expect(within(secondDialog).getByText('GUIDED TOUR · STEP 7 OF 7')).toBeInTheDocument();
+    });
+    await user.click(within(secondDialog).getByRole('button', { name: /^finish$/i }));
+    expect(screen.queryByRole('dialog', { name: /glassbox guided tour/i })).not.toBeInTheDocument();
   });
 });
