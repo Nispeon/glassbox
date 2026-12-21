@@ -365,18 +365,21 @@ describe('GitHub Pages Web Demo', () => {
 
     const initialStatus = await api.getVoiceStatus?.();
     expect(initialStatus?.isDesktop).toBe(false);
+    expect(initialStatus?.config.enabled).toBe(false);
     expect(initialStatus?.config.provider).toBe('web-speech');
     expect(initialStatus?.providers['web-speech'].available).toBe(true);
     expect(initialStatus?.providers['local-neural'].available).toBe(false);
     expect(initialStatus?.providers['cloud-byok'].available).toBe(false);
 
     const updatedStatus = await api.updateVoiceConfig?.({
+      enabled: true,
       rate: 1.4,
       muted: true,
       readRepliesAloud: false,
       provider: 'cloud-byok',
       openAiApiKey: 'sk-should-not-persist',
     });
+    expect(updatedStatus?.config.enabled).toBe(true);
     expect(updatedStatus?.config.rate).toBe(1.4);
     expect(updatedStatus?.config.muted).toBe(true);
     expect(updatedStatus?.config.readRepliesAloud).toBe(false);
@@ -394,16 +397,23 @@ describe('GitHub Pages Web Demo', () => {
       }),
     ).rejects.toThrow(/desktop app/i);
     await expect(api.installLocalVoice?.('en')).rejects.toThrow(/desktop app/i);
+    await expect(api.uninstallLocalVoices?.()).rejects.toThrow(/desktop app/i);
   });
 
-  it('renders VoiceControls in WebDemoApp and shows Desktop-only badges for local/cloud in VoiceSettingsModal', async () => {
+  it('renders single opt-in Voice button in WebDemoApp by default and shows Master Toggle + Desktop-only badges in VoiceSettingsModal', async () => {
     const user = userEvent.setup();
     render(<WebDemoApp demoOptions={FAST_DEMO_OPTIONS} autoStartTour={false} />);
 
     expect(await screen.findByTestId('voice-controls')).toBeInTheDocument();
+    expect(screen.queryByTestId('voice-autoplay-btn')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('voice-speak-btn')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('voice-ptt-btn')).not.toBeInTheDocument();
+
     await user.click(screen.getByTestId('voice-settings-btn'));
 
     const dialog = await screen.findByRole('dialog', { name: /voice settings/i });
+    const masterToggle = within(dialog).getByTestId('voice-master-toggle') as HTMLInputElement;
+    expect(masterToggle.checked).toBe(false);
     expect(within(dialog).getByText('Ready')).toBeInTheDocument();
     expect(within(dialog).getAllByText('Desktop only')).toHaveLength(2);
   });

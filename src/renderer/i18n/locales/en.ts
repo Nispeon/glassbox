@@ -287,6 +287,17 @@ export const en: TranslationCatalog = {
     githubLink: 'GitHub',
   },
   voice: {
+    optInButton: 'Voice',
+    optInAriaLabel: 'Voice walkthroughs (off) — open voice settings',
+    optInTitle: 'Voice walkthroughs are off by default — click to enable or configure',
+    masterToggleLabel: 'Enable Voice Walkthroughs',
+    masterToggleSubtitle:
+      'Optional and off by default. Zero extra dependencies; local models download only on demand.',
+    enableToTestHint: 'Enable Voice Walkthroughs above to test playback.',
+    uninstallLocalButton: 'Remove local voice files',
+    uninstallingLocalButton: 'Removing…',
+    uninstallLocalDescription:
+      'Removes downloaded Piper voice models and cached binaries from ~/.cache/glassbox/voice/.',
     controlsAriaLabel: 'Voice controls',
     autoPlayStartButton: 'Auto-Play',
     autoPlayPauseButton: 'Pause',

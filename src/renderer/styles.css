@@ -2662,6 +2662,67 @@ textarea {
   padding: 0;
 }
 
+.gb-voice-optin-btn {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border-color: var(--border);
+  background: var(--bg-code);
+  color: var(--text-secondary);
+}
+
+.gb-voice-master-panel {
+  padding: 11px 13px;
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+}
+
+.gb-voice-master-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+}
+
+.gb-voice-master-toggle input[type='checkbox'] {
+  margin-top: 2px;
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.gb-voice-master-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.gb-voice-master-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.gb-voice-master-subtitle {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.gb-voice-uninstall-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  margin-top: 4px;
+  border-top: 1px solid var(--border);
+}
+
 @keyframes gb-voice-pulse {
   0%,
   100% {

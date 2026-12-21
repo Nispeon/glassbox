@@ -40,6 +40,7 @@ export const VoiceByLocaleSchema = z.object({
 });
 
 export const VoiceConfigSchema = z.object({
+  enabled: z.boolean().default(false),
   provider: VoiceProviderIdSchema.default('local-neural'),
   cloudVendor: VoiceCloudVendorSchema.default('openai'),
   openAiApiKey: z.string().trim().min(1).optional(),
@@ -59,6 +60,7 @@ export type VoiceConfig = z.infer<typeof VoiceConfigSchema>;
 export const DEFAULT_VOICE_CONFIG: VoiceConfig = VoiceConfigSchema.parse({});
 
 export const VoicePublicConfigSchema = z.object({
+  enabled: z.boolean(),
   provider: VoiceProviderIdSchema,
   cloudVendor: VoiceCloudVendorSchema,
   hasOpenAiKey: z.boolean(),
@@ -76,6 +78,7 @@ export const VoicePublicConfigSchema = z.object({
 export type VoicePublicConfig = z.infer<typeof VoicePublicConfigSchema>;
 
 export const VoiceUpdateConfigInputSchema = z.object({
+  enabled: z.boolean().optional(),
   provider: VoiceProviderIdSchema.optional(),
   cloudVendor: VoiceCloudVendorSchema.optional(),
   openAiApiKey: z.string().nullable().optional(),
@@ -114,6 +117,7 @@ export const VoiceProviderHealthSchema = z.object({
   hasPiperBinary: z.boolean().optional(),
   hasWhisperBinary: z.boolean().optional(),
   hasLocalEndpoint: z.boolean().optional(),
+  hasCachedLocalFiles: z.boolean().optional(),
 });
 export type VoiceProviderHealth = z.infer<typeof VoiceProviderHealthSchema>;
 
@@ -164,6 +168,7 @@ export type VoiceTranscriptionResult = z.infer<typeof VoiceTranscriptionResultSc
  */
 export function toVoicePublicConfig(config: VoiceConfig): VoicePublicConfig {
   return {
+    enabled: config.enabled,
     provider: config.provider,
     cloudVendor: config.cloudVendor,
     hasOpenAiKey: Boolean(config.openAiApiKey?.trim()),
@@ -202,6 +207,7 @@ export function applyVoiceConfigUpdate(
   const nextElevenLabs = resolveUpdatedSecret(current.elevenLabsApiKey, input.elevenLabsApiKey);
 
   return VoiceConfigSchema.parse({
+    enabled: input.enabled ?? current.enabled,
     provider: input.provider ?? current.provider,
     cloudVendor: input.cloudVendor ?? current.cloudVendor,
     ...(nextOpenAi !== undefined ? { openAiApiKey: nextOpenAi } : {}),

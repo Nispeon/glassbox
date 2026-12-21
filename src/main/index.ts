@@ -301,6 +301,7 @@ const IPC_HANDLE_CHANNELS = [
   'glassbox:voice:synthesize',
   'glassbox:voice:transcribe',
   'glassbox:voice:install-local',
+  'glassbox:voice:uninstall-local',
 ] as const;
 
 function unregisterIpcHandlers(): void {
@@ -421,7 +422,10 @@ function registerIpcHandlers(
   ipcMain.handle('glassbox:browser-reload', () => {
     executeBrowserNav('reload');
   });
-  ipcMain.handle('glassbox:voice:status', () => voiceService.getStatus());
+  ipcMain.handle('glassbox:voice:status', (_e, opts?: { probeProviders?: boolean }) => {
+    const shouldProbe = opts?.probeProviders ?? voiceConfigStore.load().enabled;
+    return voiceService.getStatus({ skipBinaryProbe: !shouldProbe });
+  });
   ipcMain.handle('glassbox:voice:update-config', (_e, patch: VoiceUpdateConfigInput) =>
     voiceService.updateConfig(patch),
   );
@@ -433,6 +437,9 @@ function registerIpcHandlers(
   );
   ipcMain.handle('glassbox:voice:install-local', (_e, locale: VoiceLocale) =>
     voiceService.installLocalVoice(locale),
+  );
+  ipcMain.handle('glassbox:voice:uninstall-local', () =>
+    voiceService.uninstallLocalVoices(),
   );
 
   gestureNavListener = (event, payload) => {

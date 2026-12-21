@@ -165,6 +165,7 @@ function makeDesktopVoiceStatus(overrides: Partial<VoiceRuntimeStatus> = {}): Vo
   return {
     isDesktop: true,
     config: {
+      enabled: false,
       provider: 'local-neural',
       cloudVendor: 'openai',
       hasOpenAiKey: false,
@@ -187,6 +188,7 @@ function makeDesktopVoiceStatus(overrides: Partial<VoiceRuntimeStatus> = {}): Vo
         hasPiperBinary: true,
         hasWhisperBinary: false,
         hasLocalEndpoint: false,
+        hasCachedLocalFiles: false,
       },
       'cloud-byok': {
         available: false,
@@ -218,6 +220,18 @@ function makeDesktopVoiceStatus(overrides: Partial<VoiceRuntimeStatus> = {}): Vo
       },
     ],
     ...overrides,
+  };
+}
+
+function makeEnabledVoiceStatus(overrides: Partial<VoiceRuntimeStatus> = {}): VoiceRuntimeStatus {
+  const base = makeDesktopVoiceStatus(overrides);
+  return {
+    ...base,
+    config: {
+      ...base.config,
+      enabled: true,
+      ...(overrides.config ?? {}),
+    },
   };
 }
 
@@ -343,7 +357,7 @@ function createFakeClock() {
 
 function createFakeApi(
   initialSession: WalkthroughSessionState,
-  initialVoiceStatus: VoiceRuntimeStatus = makeDesktopVoiceStatus(),
+  initialVoiceStatus: VoiceRuntimeStatus = makeEnabledVoiceStatus(),
 ) {
   let sessionState = structuredClone(initialSession);
   let voiceStatus = structuredClone(initialVoiceStatus);
@@ -429,7 +443,9 @@ function createFakeApi(
     resetBrowserSession: vi.fn(async () => undefined),
     navigateBrowser: vi.fn(async () => undefined),
     setBrowserBounds: vi.fn(async () => undefined),
-    getVoiceStatus: vi.fn(async () => structuredClone(voiceStatus)),
+    getVoiceStatus: vi.fn(async (_opts?: { probeProviders?: boolean }) =>
+      structuredClone(voiceStatus),
+    ),
     updateVoiceConfig: vi.fn(async (patch) => {
       const nextOpenAi =
         patch.openAiApiKey === null
@@ -449,6 +465,7 @@ function createFakeApi(
         ...voiceStatus,
         config: {
           ...voiceStatus.config,
+          ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
           ...(patch.provider !== undefined ? { provider: patch.provider } : {}),
           ...(patch.cloudVendor !== undefined ? { cloudVendor: patch.cloudVendor } : {}),
           hasOpenAiKey: nextOpenAi,
@@ -484,6 +501,22 @@ function createFakeApi(
             ...voiceStatus.providers['local-neural'],
             available: true,
             installedLocales: installed,
+            hasCachedLocalFiles: true,
+          },
+        },
+      };
+      return structuredClone(voiceStatus);
+    }),
+    uninstallLocalVoices: vi.fn(async () => {
+      voiceStatus = {
+        ...voiceStatus,
+        providers: {
+          ...voiceStatus.providers,
+          'local-neural': {
+            ...voiceStatus.providers['local-neural'],
+            available: false,
+            installedLocales: [],
+            hasCachedLocalFiles: false,
           },
         },
       };
@@ -503,6 +536,130 @@ function createFakeApi(
 describe('Glassbox Voice UI & Browser Adapters', () => {
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it('is strictly opt-in by default (enabled: false): renders single Voice button, ignores Alt+V & chat replies, and toggles cleanly ON/OFF', async () => {
+    const user = userEvent.setup();
+    const initial = makeSession({ currentStepIndex: 0 });
+    const { api, emitSessionUpdate } = createFakeApi(initial, makeDesktopVoiceStatus());
+    const fakeTts = createFakeTts();
+    const fakeStt = createFakeStt();
+    const getVoicesSpy = vi.fn(() => []);
+    Object.defineProperty(window, 'speechSynthesis', {
+      configurable: true,
+      value: {
+        speak: vi.fn(),
+        cancel: vi.fn(),
+        getVoices: getVoicesSpy,
+      },
+    });
+
+    render(<App api={api} voiceAdapters={{ tts: fakeTts.tts, stt: fakeStt.stt }} />);
+
+    // Only the single compact Voice opt-in button renders
+    const settingsBtn = await screen.findByTestId('voice-settings-btn');
+    expect(settingsBtn).toHaveTextContent(en.voice.optInButton);
+    expect(screen.queryByTestId('voice-autoplay-btn')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('voice-speak-btn')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('voice-ptt-btn')).not.toBeInTheDocument();
+
+    // Alt+V does nothing when disabled
+    fireEvent.keyDown(document.body, { key: 'v', code: 'KeyV', altKey: true });
+    expect(fakeStt.calls).toHaveLength(0);
+
+    // Incoming agent reply does not auto-narrate when disabled
+    act(() => {
+      emitSessionUpdate({
+        ...initial,
+        chat: [
+          ...initial.chat,
+          {
+            id: 'msg-agent-ignored',
+            sender: 'agent',
+            text: 'Silent reply while voice is off.',
+            timestamp: 1_700_000_002_000,
+          },
+        ],
+      });
+    });
+    expect(fakeTts.calls).toHaveLength(0);
+    expect(getVoicesSpy).not.toHaveBeenCalled();
+
+    // Open Voice Settings -> Test Voice is disabled until Master Toggle is flipped ON
+    await user.click(settingsBtn);
+    const dialog = await screen.findByRole('dialog', { name: en.voice.settingsDialogAriaLabel });
+    const masterToggle = within(dialog).getByTestId('voice-master-toggle') as HTMLInputElement;
+    expect(masterToggle.checked).toBe(false);
+    expect(within(dialog).getByRole('button', { name: en.voice.testVoiceButton })).toBeDisabled();
+
+    // hasCachedLocalFiles is false (even though hasPiperBinary is true) -> no uninstall button
+    expect(within(dialog).queryByTestId('voice-uninstall-local-btn')).not.toBeInTheDocument();
+
+    // Toggle Master Switch ON -> full controls appear and Alt+V becomes active
+    await user.click(masterToggle);
+    expect(api.updateVoiceConfig).toHaveBeenCalledWith({ enabled: true });
+    await waitFor(() => {
+      expect(masterToggle.checked).toBe(true);
+      expect(within(dialog).getByRole('button', { name: en.voice.testVoiceButton })).toBeEnabled();
+    });
+
+    await user.click(within(dialog).getByRole('button', { name: en.voice.closeButton }));
+    expect(screen.getByTestId('voice-autoplay-btn')).toBeInTheDocument();
+    expect(screen.getByTestId('voice-speak-btn')).toBeInTheDocument();
+    expect(screen.getByTestId('voice-ptt-btn')).toBeInTheDocument();
+
+    // Start speaking, then turn Voice OFF -> immediately interrupts speech and hides full controls
+    await user.click(screen.getByTestId('voice-speak-btn'));
+    expect(fakeTts.calls).toHaveLength(1);
+    expect(fakeTts.calls[0]?.aborted).toBe(false);
+
+    await user.click(screen.getByTestId('voice-settings-btn'));
+    const reopened = await screen.findByRole('dialog', { name: en.voice.settingsDialogAriaLabel });
+    await user.click(within(reopened).getByTestId('voice-master-toggle'));
+    expect(api.updateVoiceConfig).toHaveBeenCalledWith({ enabled: false });
+    expect(fakeTts.calls[0]?.aborted).toBe(true);
+
+    await user.click(within(reopened).getByRole('button', { name: en.voice.closeButton }));
+    expect(screen.queryByTestId('voice-autoplay-btn')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('voice-speak-btn')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('voice-ptt-btn')).not.toBeInTheDocument();
+
+    // Alt+V is inactive again
+    fireEvent.keyDown(document.body, { key: 'v', code: 'KeyV', altKey: true });
+    expect(fakeStt.calls).toHaveLength(0);
+  });
+
+  it('shows Remove local voice files only when hasCachedLocalFiles is true and calls uninstallLocalVoices', async () => {
+    const user = userEvent.setup();
+    const statusWithCachedFiles = makeEnabledVoiceStatus({
+      providers: {
+        'local-neural': {
+          available: true,
+          installedLocales: ['en'],
+          hasPiperBinary: true,
+          hasWhisperBinary: false,
+          hasLocalEndpoint: false,
+          hasCachedLocalFiles: true,
+        },
+        'cloud-byok': { available: false },
+        'web-speech': { available: true },
+      },
+    });
+    const { api } = createFakeApi(makeSession({ currentStepIndex: 0 }), statusWithCachedFiles);
+
+    render(<App api={api} />);
+
+    await user.click(await screen.findByTestId('voice-settings-btn'));
+    const dialog = await screen.findByRole('dialog', { name: en.voice.settingsDialogAriaLabel });
+    expect(within(dialog).getByText(/~\/\.cache\/glassbox\/voice\//)).toBeInTheDocument();
+
+    const uninstallBtn = within(dialog).getByTestId('voice-uninstall-local-btn');
+    await user.click(uninstallBtn);
+    expect(api.uninstallLocalVoices).toHaveBeenCalledTimes(1);
+
+    await waitFor(() => {
+      expect(within(dialog).queryByTestId('voice-uninstall-local-btn')).not.toBeInTheDocument();
+    });
   });
 
   it('renders VoiceControls in both Live Walkthrough TransportBar and CodeWalkthroughView header, and speaks current narration', async () => {
@@ -942,7 +1099,7 @@ describe('Glassbox Voice UI & Browser Adapters', () => {
     expect(spokenUtterance.voice?.voiceURI).toBe('amelie-fr');
 
     // Desktop IPC TTS path
-    status = makeDesktopVoiceStatus();
+    status = makeEnabledVoiceStatus();
     const createObjectURL = vi.fn(() => 'blob:mock-audio');
     const revokeObjectURL = vi.fn();
     vi.stubGlobal('URL', { createObjectURL, revokeObjectURL });

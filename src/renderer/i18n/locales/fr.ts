@@ -288,6 +288,18 @@ export const fr: TranslationCatalog = {
     githubLink: 'GitHub',
   },
   voice: {
+    optInButton: 'Voix',
+    optInAriaLabel: 'Parcours vocaux (désactivés) — ouvrir les paramètres vocaux',
+    optInTitle:
+      'Les parcours vocaux sont désactivés par défaut — cliquer pour activer ou configurer',
+    masterToggleLabel: 'Activer les parcours vocaux',
+    masterToggleSubtitle:
+      'Optionnel et désactivé par défaut. Aucune dépendance requise ; les modèles locaux ne sont téléchargés qu’à la demande.',
+    enableToTestHint: 'Activez les parcours vocaux ci-dessus pour tester la lecture.',
+    uninstallLocalButton: 'Supprimer les fichiers vocaux locaux',
+    uninstallingLocalButton: 'Suppression…',
+    uninstallLocalDescription:
+      'Supprime les modèles vocaux Piper téléchargés et les binaires en cache de ~/.cache/glassbox/voice/.',
     controlsAriaLabel: 'Contrôles vocaux',
     autoPlayStartButton: 'Lecture auto',
     autoPlayPauseButton: 'Pause',

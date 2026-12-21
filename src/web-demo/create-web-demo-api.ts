@@ -182,6 +182,7 @@ function buildWebDemoVoiceStatus(config: VoiceConfig): VoiceRuntimeStatus {
         hasPiperBinary: false,
         hasWhisperBinary: false,
         hasLocalEndpoint: false,
+        hasCachedLocalFiles: false,
       },
       'cloud-byok': {
         available: false,
@@ -562,7 +563,7 @@ export function createWebDemoApi(opts: WebDemoApiOptions): WebDemoApi {
       }
     },
 
-    async getVoiceStatus(): Promise<VoiceRuntimeStatus> {
+    async getVoiceStatus(_opts?: { probeProviders?: boolean }): Promise<VoiceRuntimeStatus> {
       return buildWebDemoVoiceStatus(webDemoVoiceConfig);
     },
 
@@ -593,6 +594,12 @@ export function createWebDemoApi(opts: WebDemoApiOptions): WebDemoApi {
     async installLocalVoice(_locale: VoiceLocale): Promise<never> {
       throw new Error(
         'Installing local Piper voice models requires the Glassbox desktop app.',
+      );
+    },
+
+    async uninstallLocalVoices(): Promise<never> {
+      throw new Error(
+        'Removing local Piper voice files requires the Glassbox desktop app.',
       );
     },
   };

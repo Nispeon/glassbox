@@ -282,9 +282,8 @@ describe('Glassbox i18n language switcher (EN / FR / ES)', () => {
     expect(screen.getByRole('tab', { name: en.topBar.codeWalkthroughTab })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: en.transport.runNextStepButton })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: en.transport.replayFromStartButton })).toBeInTheDocument();
-    expect(screen.getByTestId('voice-autoplay-btn')).toHaveTextContent(en.voice.autoPlayStartButton);
-    expect(screen.getByTestId('voice-speak-btn')).toHaveTextContent(en.voice.speakButton);
-    expect(screen.getByTestId('voice-ptt-btn')).toHaveTextContent(en.voice.talkButton);
+    expect(screen.getByTestId('voice-settings-btn')).toHaveTextContent(en.voice.optInButton);
+    expect(screen.queryByTestId('voice-autoplay-btn')).not.toBeInTheDocument();
     expect(
       screen.getByRole('button', { name: new RegExp(en.stepInspector.animatedFlowDiagramToggle) }),
     ).toBeInTheDocument();
@@ -311,9 +310,7 @@ describe('Glassbox i18n language switcher (EN / FR / ES)', () => {
     expect(screen.getByRole('button', { name: fr.topBar.guidedTourButton })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: fr.transport.runNextStepButton })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: fr.transport.replayFromStartButton })).toBeInTheDocument();
-    expect(screen.getByTestId('voice-autoplay-btn')).toHaveTextContent(fr.voice.autoPlayStartButton);
-    expect(screen.getByTestId('voice-speak-btn')).toHaveTextContent(fr.voice.speakButton);
-    expect(screen.getByTestId('voice-ptt-btn')).toHaveTextContent(fr.voice.talkButton);
+    expect(screen.getByTestId('voice-settings-btn')).toHaveTextContent(fr.voice.optInButton);
     expect(
       screen.getByRole('button', { name: new RegExp(fr.stepInspector.animatedFlowDiagramToggle) }),
     ).toBeInTheDocument();
@@ -355,9 +352,7 @@ describe('Glassbox i18n language switcher (EN / FR / ES)', () => {
     await user.click(screen.getByRole('tab', { name: es.topBar.liveWalkthroughTab }));
     expect(screen.getByRole('button', { name: es.transport.runNextStepButton })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: es.transport.replayFromStartButton })).toBeInTheDocument();
-    expect(screen.getByTestId('voice-autoplay-btn')).toHaveTextContent(es.voice.autoPlayStartButton);
-    expect(screen.getByTestId('voice-speak-btn')).toHaveTextContent(es.voice.speakButton);
-    expect(screen.getByTestId('voice-ptt-btn')).toHaveTextContent(es.voice.talkButton);
+    expect(screen.getByTestId('voice-settings-btn')).toHaveTextContent(es.voice.optInButton);
     expect(
       screen.getByRole('button', { name: new RegExp(es.stepInspector.animatedFlowDiagramToggle) }),
     ).toBeInTheDocument();

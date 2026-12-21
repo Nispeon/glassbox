@@ -21,6 +21,7 @@ export interface VoiceSettingsModalProps {
   isTestingVoice: boolean;
   onUpdateConfig: (patch: VoiceUpdateConfigInput) => Promise<void> | void;
   onInstallLocalVoice: (locale: VoiceLocale) => Promise<void> | void;
+  onUninstallLocalVoices?: () => Promise<void> | void;
   onTestVoice: () => void;
   onClose: () => void;
 }
@@ -33,6 +34,7 @@ export function VoiceSettingsModal({
   isTestingVoice,
   onUpdateConfig,
   onInstallLocalVoice,
+  onUninstallLocalVoices,
   onTestVoice,
   onClose,
 }: VoiceSettingsModalProps) {
@@ -43,11 +45,13 @@ export function VoiceSettingsModal({
   const [openAiKeyDraft, setOpenAiKeyDraft] = useState('');
   const [elevenLabsKeyDraft, setElevenLabsKeyDraft] = useState('');
   const [installingLocale, setInstallingLocale] = useState<VoiceLocale | null>(null);
+  const [uninstallingLocal, setUninstallingLocal] = useState(false);
   const [savingPatch, setSavingPatch] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
   const isDesktop = status?.isDesktop ?? false;
   const config = status?.config;
+  const enabled = config?.enabled ?? false;
   const selectedProvider: VoiceProviderId = config?.provider ?? 'web-speech';
   const rate = config?.rate ?? 1;
   const readRepliesAloud = config?.readRepliesAloud ?? true;
@@ -125,6 +129,19 @@ export function VoiceSettingsModal({
     }
   };
 
+  const handleUninstallLocal = async () => {
+    if (!onUninstallLocalVoices) return;
+    setFormError(null);
+    setUninstallingLocal(true);
+    try {
+      await onUninstallLocalVoices();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setUninstallingLocal(false);
+    }
+  };
+
   const localHealth = status?.providers['local-neural'];
   const installedLocalesSet = new Set(localHealth?.installedLocales ?? []);
   const currentVoiceId = config?.voiceByLocale[activeLocale] ?? '';
@@ -163,6 +180,22 @@ export function VoiceSettingsModal({
               {formError}
             </div>
           ) : null}
+
+          <section className="gb-voice-section gb-voice-master-panel">
+            <label className="gb-voice-master-toggle">
+              <input
+                type="checkbox"
+                data-testid="voice-master-toggle"
+                checked={enabled}
+                disabled={savingPatch}
+                onChange={(e) => void runUpdate({ enabled: e.target.checked })}
+              />
+              <div className="gb-voice-master-copy">
+                <span className="gb-voice-master-title">{t.voice.masterToggleLabel}</span>
+                <span className="gb-voice-master-subtitle">{t.voice.masterToggleSubtitle}</span>
+              </div>
+            </label>
+          </section>
 
           <section className="gb-voice-section">
             <div className="gb-voice-section-label">{t.voice.providerSectionLabel}</div>
@@ -335,6 +368,23 @@ export function VoiceSettingsModal({
                   {t.voice.saveLocalEndpointButton}
                 </button>
               </div>
+
+              {localHealth?.hasCachedLocalFiles ? (
+                <div className="gb-voice-uninstall-box" data-testid="voice-local-uninstall-box">
+                  <span className="gb-voice-note">{t.voice.uninstallLocalDescription}</span>
+                  <button
+                    type="button"
+                    className="gb-btn gb-btn--sm gb-btn--danger"
+                    data-testid="voice-uninstall-local-btn"
+                    disabled={uninstallingLocal || installingLocale !== null || savingPatch}
+                    onClick={() => void handleUninstallLocal()}
+                  >
+                    {uninstallingLocal
+                      ? t.voice.uninstallingLocalButton
+                      : t.voice.uninstallLocalButton}
+                  </button>
+                </div>
+              ) : null}
             </section>
           ) : null}
 
@@ -524,11 +574,15 @@ export function VoiceSettingsModal({
           <button
             type="button"
             className="gb-btn gb-btn--primary"
-            disabled={isTestingVoice}
+            disabled={!enabled || isTestingVoice}
+            title={!enabled ? t.voice.enableToTestHint : undefined}
             onClick={onTestVoice}
           >
             {isTestingVoice ? t.voice.testingVoiceButton : t.voice.testVoiceButton}
           </button>
+          {!enabled ? (
+            <span className="gb-voice-note">{t.voice.enableToTestHint}</span>
+          ) : null}
           <div className="gb-link-preview-actions-spacer" />
           <button type="button" className="gb-btn" onClick={onClose}>
             {t.voice.closeButton}

@@ -129,6 +129,9 @@ function AppInner({
   const lastAutoPlayedKeyRef = useRef<string | null>(null);
   const lastSpokenAgentMsgIdRef = useRef<string | null>(null);
   const initializedChatSessionIdRef = useRef<string | null>(null);
+  const prevVoiceEnabledRef = useRef(false);
+
+  const voiceEnabled = voiceStatus?.config.enabled ?? false;
 
   sessionRef.current = session;
   viewModeRef.current = viewMode;
@@ -215,8 +218,19 @@ function AppInner({
     };
   }, [resolvedApi, applyVoiceStatus]);
 
+  useEffect(() => {
+    if (prevVoiceEnabledRef.current && !voiceEnabled) {
+      voiceController.interrupt();
+      voiceController.clearError();
+    }
+    prevVoiceEnabledRef.current = voiceEnabled;
+  }, [voiceEnabled, voiceController]);
+
   const handleUpdateVoiceConfig = useCallback(
     async (patch: VoiceUpdateConfigInput) => {
+      if (patch.enabled === false) {
+        voiceController.interrupt();
+      }
       if (patch.muted !== undefined) {
         voiceController.setMuted(patch.muted);
       }
@@ -246,6 +260,13 @@ function AppInner({
     },
     [resolvedApi, applyVoiceStatus],
   );
+
+  const handleUninstallLocalVoices = useCallback(async () => {
+    if (!resolvedApi?.uninstallLocalVoices) return;
+    const updated = await resolvedApi.uninstallLocalVoices();
+    if (!mountedRef.current) return;
+    applyVoiceStatus(updated);
+  }, [resolvedApi, applyVoiceStatus]);
 
   const isTourOpen = tourOpen ?? internalTourOpen;
   const setTourOpen = useCallback(
@@ -595,12 +616,13 @@ function AppInner({
   // Auto-Play narration & step/stop advancement loop.
   useEffect(() => {
     if (
+      !voiceEnabled ||
       !voiceSnapshot.autoPlayActive ||
       isTourOpen ||
       !session ||
       session.agentState === 'ended'
     ) {
-      if (!voiceSnapshot.autoPlayActive) {
+      if (!voiceEnabled || !voiceSnapshot.autoPlayActive) {
         lastAutoPlayedKeyRef.current = null;
       }
       return;
@@ -679,6 +701,7 @@ function AppInner({
       },
     );
   }, [
+    voiceEnabled,
     voiceSnapshot.autoPlayActive,
     isTourOpen,
     session,
@@ -706,6 +729,7 @@ function AppInner({
     lastSpokenAgentMsgIdRef.current = lastAgentMsg.id;
 
     if (
+      !voiceEnabled ||
       !voiceSnapshot.readRepliesAloud ||
       voiceSnapshot.muted ||
       isTourOpen ||
@@ -720,6 +744,7 @@ function AppInner({
     });
   }, [
     session,
+    voiceEnabled,
     voiceSnapshot.readRepliesAloud,
     voiceSnapshot.muted,
     isTourOpen,
@@ -728,6 +753,7 @@ function AppInner({
   ]);
 
   const handleToggleAutoPlay = useCallback(() => {
+    if (!voiceEnabled) return;
     const snap = voiceController.getSnapshot();
     if (snap.autoPlayActive) {
       voiceController.pauseAutoPlay();
@@ -739,9 +765,10 @@ function AppInner({
     }
     lastAutoPlayedKeyRef.current = null;
     voiceController.startAutoPlay();
-  }, [voiceController, handleUpdateVoiceConfig]);
+  }, [voiceEnabled, voiceController, handleUpdateVoiceConfig]);
 
   const handleSpeakOrStop = useCallback(() => {
+    if (!voiceEnabled) return;
     const snap = voiceController.getSnapshot();
     if (snap.state === 'speaking') {
       voiceController.interrupt();
@@ -777,9 +804,10 @@ function AppInner({
     void voiceController.speak(resolveStepNarration(step.spec), locale, {
       ...(voiceId ? { voiceId } : {}),
     });
-  }, [voiceController, handleUpdateVoiceConfig, locale, viewMode]);
+  }, [voiceEnabled, voiceController, handleUpdateVoiceConfig, locale, viewMode]);
 
   const handleTogglePushToTalk = useCallback(() => {
+    if (!voiceEnabled) return;
     const currentSession = sessionRef.current;
     if (!currentSession || currentSession.agentState === 'ended') return;
     const snap = voiceController.getSnapshot();
@@ -791,9 +819,10 @@ function AppInner({
       return;
     }
     void voiceController.startPushToTalk(locale);
-  }, [voiceController, locale]);
+  }, [voiceEnabled, voiceController, locale]);
 
   const handleTestVoice = useCallback(() => {
+    if (!voiceEnabled) return;
     if (voiceController.getSnapshot().muted) {
       void handleUpdateVoiceConfig({ muted: false });
     }
@@ -808,10 +837,11 @@ function AppInner({
           setIsTestingVoice(false);
         }
       });
-  }, [voiceController, handleUpdateVoiceConfig, locale, t.voice.testSampleSentence]);
+  }, [voiceEnabled, voiceController, handleUpdateVoiceConfig, locale, t.voice.testSampleSentence]);
 
-  // Global Alt+V shortcut to toggle Push-to-Talk.
+  // Global Alt+V shortcut to toggle Push-to-Talk (only active when voice is enabled).
   useEffect(() => {
+    if (!voiceEnabled) return undefined;
     const onKeyDown = (event: KeyboardEvent) => {
       if (
         !event.altKey ||
@@ -836,7 +866,7 @@ function AppInner({
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [voiceSettingsOpen, handleTogglePushToTalk]);
+  }, [voiceEnabled, voiceSettingsOpen, handleTogglePushToTalk]);
 
   const tourPreviewStep = useMemo(() => {
     if (!session) return null;
@@ -956,6 +986,7 @@ function AppInner({
     const canAutoPlay = canNarrate && canTalk;
     return (
       <VoiceControls
+        enabled={voiceEnabled}
         snapshot={voiceSnapshot}
         canNarrate={canNarrate}
         canAutoPlay={canAutoPlay}
@@ -966,6 +997,16 @@ function AppInner({
         onOpenSettings={() => {
           voiceController.interrupt();
           setVoiceSettingsOpen(true);
+          if (resolvedApi?.getVoiceStatus) {
+            void resolvedApi
+              .getVoiceStatus({ probeProviders: true })
+              .then((status) => {
+                if (mountedRef.current) {
+                  applyVoiceStatus(status);
+                }
+              })
+              .catch(() => undefined);
+          }
         }}
         onDismissError={() => voiceController.clearError()}
       />
@@ -974,10 +1015,12 @@ function AppInner({
 
   const browserVoices = useMemo(
     () =>
-      (voiceAdaptersRef.current?.listBrowserVoices ?? browserVoiceAdapters.listBrowserVoices)(
-        locale,
-      ),
-    [browserVoiceAdapters, locale, voiceSettingsOpen],
+      voiceEnabled && voiceSettingsOpen
+        ? (voiceAdaptersRef.current?.listBrowserVoices ?? browserVoiceAdapters.listBrowserVoices)(
+            locale,
+          )
+        : [],
+    [browserVoiceAdapters, locale, voiceEnabled, voiceSettingsOpen],
   );
 
   return (
@@ -1526,6 +1569,7 @@ function AppInner({
         isTestingVoice={isTestingVoice}
         onUpdateConfig={handleUpdateVoiceConfig}
         onInstallLocalVoice={handleInstallLocalVoice}
+        onUninstallLocalVoices={handleUninstallLocalVoices}
         onTestVoice={handleTestVoice}
         onClose={() => setVoiceSettingsOpen(false)}
       />

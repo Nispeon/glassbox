@@ -2,6 +2,7 @@ import type { VoiceControllerSnapshot } from '../../core/voice.js';
 import { useI18n } from '../i18n/context.js';
 
 export interface VoiceControlsProps {
+  enabled: boolean;
   snapshot: VoiceControllerSnapshot;
   canNarrate: boolean;
   canAutoPlay: boolean;
@@ -14,6 +15,7 @@ export interface VoiceControlsProps {
 }
 
 export function VoiceControls({
+  enabled,
   snapshot,
   canNarrate,
   canAutoPlay,
@@ -25,6 +27,42 @@ export function VoiceControls({
   onDismissError,
 }: VoiceControlsProps) {
   const { t } = useI18n();
+
+  if (!enabled) {
+    return (
+      <div
+        className="gb-voice-cluster gb-voice-cluster--optin"
+        data-testid="voice-controls"
+      >
+        <button
+          type="button"
+          className="gb-btn gb-btn--sm gb-voice-btn gb-voice-optin-btn"
+          data-testid="voice-settings-btn"
+          aria-label={t.voice.optInAriaLabel}
+          title={t.voice.optInTitle}
+          onClick={onOpenSettings}
+        >
+          <svg
+            width="13"
+            height="13"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M2.5 9.5V8a5.5 5.5 0 0 1 11 0v1.5" />
+            <rect x="2" y="9" width="2.5" height="4.5" rx="1" />
+            <rect x="11.5" y="9" width="2.5" height="4.5" rx="1" />
+          </svg>
+          <span>{t.voice.optInButton}</span>
+        </button>
+      </div>
+    );
+  }
+
   const isSpeaking = snapshot.state === 'speaking';
   const isListening = snapshot.state === 'listening';
   const isTranscribing = snapshot.state === 'transcribing';

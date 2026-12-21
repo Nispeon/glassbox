@@ -200,7 +200,8 @@ describe('voice schemas and config helpers', () => {
     expect(chat.narration).toBe('All done.');
   });
 
-  it('builds default config, masks secrets in public config, and updates/clears keys', () => {
+  it('builds default config with enabled: false, masks secrets in public config, and updates/clears keys', () => {
+    expect(DEFAULT_VOICE_CONFIG.enabled).toBe(false);
     expect(DEFAULT_VOICE_CONFIG.provider).toBe('local-neural');
     expect(DEFAULT_VOICE_CONFIG.rate).toBe(1);
     expect(DEFAULT_VOICE_CONFIG.autoPlayBeatMs).toBe(DEFAULT_AUTO_PLAY_BEAT_MS);
@@ -211,15 +212,18 @@ describe('voice schemas and config helpers', () => {
       openAiApiKey: 'sk-test-123',
       rate: 9,
     });
+    expect(parsed.enabled).toBe(false);
     expect(parsed.rate).toBe(VOICE_RATE_MAX);
 
     const pub = toVoicePublicConfig(parsed);
+    expect(pub.enabled).toBe(false);
     expect(pub.hasOpenAiKey).toBe(true);
     expect(pub.hasElevenLabsKey).toBe(false);
     expect('openAiApiKey' in pub).toBe(false);
     expect('elevenLabsApiKey' in pub).toBe(false);
 
     const updated = applyVoiceConfigUpdate(parsed, {
+      enabled: true,
       provider: 'cloud-byok',
       cloudVendor: 'elevenlabs',
       openAiApiKey: '',
@@ -227,12 +231,18 @@ describe('voice schemas and config helpers', () => {
       voiceByLocale: { fr: 'fr_FR-siwis-medium' },
       rate: 0.4,
     });
+    expect(updated.enabled).toBe(true);
+    expect(toVoicePublicConfig(updated).enabled).toBe(true);
     expect(updated.provider).toBe('cloud-byok');
     expect(updated.cloudVendor).toBe('elevenlabs');
     expect(updated.openAiApiKey).toBeUndefined();
     expect(updated.elevenLabsApiKey).toBe('el-key-999');
     expect(updated.voiceByLocale).toEqual({ en: '', fr: 'fr_FR-siwis-medium', es: '' });
     expect(updated.rate).toBe(VOICE_RATE_MIN);
+
+    const disabled = applyVoiceConfigUpdate(updated, { enabled: false });
+    expect(disabled.enabled).toBe(false);
+    expect(toVoicePublicConfig(disabled).enabled).toBe(false);
 
     const cleared = applyVoiceConfigUpdate(updated, { elevenLabsApiKey: null });
     expect(cleared.elevenLabsApiKey).toBeUndefined();

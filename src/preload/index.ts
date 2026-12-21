@@ -88,7 +88,8 @@ const api: GlassboxApi = {
 
   browserReload: () => ipcRenderer.invoke('glassbox:browser-reload'),
 
-  getVoiceStatus: () => ipcRenderer.invoke('glassbox:voice:status'),
+  getVoiceStatus: (opts?: { probeProviders?: boolean }) =>
+    ipcRenderer.invoke('glassbox:voice:status', opts),
 
   updateVoiceConfig: (patch: VoiceUpdateConfigInput) =>
     ipcRenderer.invoke('glassbox:voice:update-config', patch),
@@ -101,6 +102,8 @@ const api: GlassboxApi = {
 
   installLocalVoice: (locale: VoiceLocale) =>
     ipcRenderer.invoke('glassbox:voice:install-local', locale),
+
+  uninstallLocalVoices: () => ipcRenderer.invoke('glassbox:voice:uninstall-local'),
 };
 
 contextBridge.exposeInMainWorld('glassbox', api);

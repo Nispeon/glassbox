@@ -94,11 +94,16 @@ export interface VoiceServiceOptions {
   arch?: string;
 }
 
+export interface VoiceGetStatusOptions {
+  skipBinaryProbe?: boolean;
+}
+
 export interface VoiceService {
   readonly cacheDir: string;
-  getStatus(): VoiceRuntimeStatus;
+  getStatus(options?: VoiceGetStatusOptions): VoiceRuntimeStatus;
   updateConfig(patch: VoiceUpdateConfigInput): VoiceRuntimeStatus;
   installLocalVoice(locale: VoiceLocale): Promise<VoiceRuntimeStatus>;
+  uninstallLocalVoices(): Promise<VoiceRuntimeStatus>;
   synthesizeSpeech(req: VoiceSynthesisRequest): Promise<VoiceSynthesisResult>;
   transcribeSpeech(req: VoiceTranscriptionRequest): Promise<VoiceTranscriptionResult>;
 }
@@ -152,6 +157,28 @@ function isRegularFile(filePath: string): boolean {
   } catch {
     return false;
   }
+}
+
+function hasFilesInDirectory(dirPath: string): boolean {
+  try {
+    const entries = fs.readdirSync(dirPath, { withFileTypes: true });
+    for (const entry of entries) {
+      if (entry.isFile()) return true;
+      if (entry.isDirectory() && hasFilesInDirectory(path.join(dirPath, entry.name))) {
+        return true;
+      }
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function isPathInsideDir(parentDir: string, targetPath: string): boolean {
+  const resolvedParent = path.resolve(parentDir);
+  const resolvedTarget = path.resolve(targetPath);
+  const relative = path.relative(resolvedParent, resolvedTarget);
+  return Boolean(relative) && !relative.startsWith('..') && !path.isAbsolute(relative);
 }
 
 function extensionFromMimeType(mimeType: string): string {
@@ -407,14 +434,23 @@ export function createVoiceService(options: VoiceServiceOptions): VoiceService {
     return catalog;
   }
 
-  function computeStatus(config: VoiceConfig): VoiceRuntimeStatus {
+  function computeStatus(
+    config: VoiceConfig,
+    statusOptions?: VoiceGetStatusOptions,
+  ): VoiceRuntimeStatus {
     const publicConfig = toVoicePublicConfig(config);
-    const piperBin = resolvePiperBinary();
-    const whisperBin = resolveWhisperBinary();
+    const skipBinaryProbe = statusOptions?.skipBinaryProbe ?? false;
+    const piperBin = skipBinaryProbe
+      ? isRegularFile(cachedPiperPath)
+        ? cachedPiperPath
+        : null
+      : resolvePiperBinary();
+    const whisperBin = skipBinaryProbe ? null : resolveWhisperBinary();
     const installedLocales = getInstalledLocales();
     const hasPiperBinary = Boolean(piperBin);
     const hasWhisperBinary = Boolean(whisperBin);
     const hasLocalEndpoint = Boolean(publicConfig.localEndpointUrl.trim());
+    const hasCachedLocalFiles = hasFilesInDirectory(modelsDir) || hasFilesInDirectory(binDir);
 
     const localAvailable = hasLocalEndpoint || (hasPiperBinary && installedLocales.length > 0);
     let localReason: string | undefined;
@@ -451,6 +487,7 @@ export function createVoiceService(options: VoiceServiceOptions): VoiceService {
           hasPiperBinary,
           hasWhisperBinary,
           hasLocalEndpoint,
+          hasCachedLocalFiles,
         },
         'cloud-byok': {
           available: cloudAvailable,
@@ -464,8 +501,8 @@ export function createVoiceService(options: VoiceServiceOptions): VoiceService {
     };
   }
 
-  function getStatus(): VoiceRuntimeStatus {
-    return computeStatus(configStore.load());
+  function getStatus(statusOptions?: VoiceGetStatusOptions): VoiceRuntimeStatus {
+    return computeStatus(configStore.load(), statusOptions);
   }
 
   function updateConfig(patch: VoiceUpdateConfigInput): VoiceRuntimeStatus {
@@ -515,6 +552,22 @@ export function createVoiceService(options: VoiceServiceOptions): VoiceService {
     await downloadToFile(fetchImpl, model.configUrl, configDest);
     await ensurePiperBinaryInstalled();
 
+    return getStatus();
+  }
+
+  async function uninstallLocalVoices(): Promise<VoiceRuntimeStatus> {
+    for (const dir of [modelsDir, binDir]) {
+      if (!isPathInsideDir(cacheDir, dir)) {
+        throw new Error(`Refusing to delete path outside voice cache directory: ${dir}`);
+      }
+      try {
+        fs.rmSync(dir, { recursive: true, force: true });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException | undefined)?.code !== 'ENOENT') {
+          throw err;
+        }
+      }
+    }
     return getStatus();
   }
 
@@ -845,6 +898,7 @@ export function createVoiceService(options: VoiceServiceOptions): VoiceService {
     getStatus,
     updateConfig,
     installLocalVoice,
+    uninstallLocalVoices,
     synthesizeSpeech,
     transcribeSpeech,
   };

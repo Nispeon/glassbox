@@ -239,6 +239,15 @@ export interface TranslationCatalog {
     githubLink: string;
   };
   voice: {
+    optInButton: string;
+    optInAriaLabel: string;
+    optInTitle: string;
+    masterToggleLabel: string;
+    masterToggleSubtitle: string;
+    enableToTestHint: string;
+    uninstallLocalButton: string;
+    uninstallingLocalButton: string;
+    uninstallLocalDescription: string;
     controlsAriaLabel: string;
     autoPlayStartButton: string;
     autoPlayPauseButton: string;

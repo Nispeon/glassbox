@@ -47,6 +47,7 @@ Explore detailed, screenshot-backed feature guides in [`docs/`](./docs/README.md
 - [Code Walkthrough (Side-by-Side PR Review)](./docs/code-walkthrough.md) — full-window narrative multi-file diffs, tags, Observations, diff coverage, and Markdown/HTML export
 - [Animated Flow Diagrams & Backend CDP Inspection](./docs/diagrams-and-backend.md) — 5-layer animated flow graphs and zero-setup HTTP/WS capture
 - [Harness-Agnostic MCP & Live Agent Chat](./docs/mcp-and-chat.md) — connecting Claude Code, OpenCode, Antigravity, Codex, and live off-script control
+- [Voice Walkthroughs (Optional & Opt-In)](./docs/voice-walkthrough.md) — opt-in (off by default, zero extra dependencies) spoken narration, Auto-Play, Push-to-Talk (`Alt+V`), local Piper/Whisper or BYOK providers, and 1-click model uninstall
 
 ---
 

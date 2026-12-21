@@ -288,6 +288,18 @@ export const es: TranslationCatalog = {
     githubLink: 'GitHub',
   },
   voice: {
+    optInButton: 'Voz',
+    optInAriaLabel: 'Recorridos por voz (desactivados) — abrir ajustes de voz',
+    optInTitle:
+      'Los recorridos por voz están desactivados por defecto — haz clic para activar o configurar',
+    masterToggleLabel: 'Activar recorridos por voz',
+    masterToggleSubtitle:
+      'Opcional y desactivado por defecto. Sin dependencias extra; los modelos locales solo se descargan bajo demanda.',
+    enableToTestHint: 'Activa los recorridos por voz arriba para probar la reproducción.',
+    uninstallLocalButton: 'Eliminar archivos de voz locales',
+    uninstallingLocalButton: 'Eliminando…',
+    uninstallLocalDescription:
+      'Elimina los modelos de voz Piper descargados y los binarios en caché de ~/.cache/glassbox/voice/.',
     controlsAriaLabel: 'Controles de voz',
     autoPlayStartButton: 'Auto-reproducir',
     autoPlayPauseButton: 'Pausar',

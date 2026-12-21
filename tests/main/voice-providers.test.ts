@@ -641,4 +641,65 @@ describe('voice-providers service', () => {
       /only supported on Linux x64\/arm64/i,
     );
   });
+
+  it('tracks hasCachedLocalFiles accurately, skips PATH probing when skipBinaryProbe is true, and uninstallLocalVoices removes only cacheDir models/bin', async () => {
+    const { dir, configStore, cacheDir } = setupTestEnv();
+    const outsideSentinel = path.join(dir, 'keep-me.txt');
+    fs.writeFileSync(outsideSentinel, 'important user file', 'utf8');
+    configStore.update({ enabled: true });
+
+    const whichMock = vi.fn((cmd: string) => (cmd === 'piper' ? '/usr/bin/piper' : null));
+    const service = createVoiceService({
+      configStore,
+      cacheDir,
+      whichImpl: whichMock,
+    });
+
+    // Skip binary probe avoids calling whichImpl
+    const skippedStatus = service.getStatus({ skipBinaryProbe: true });
+    expect(whichMock).not.toHaveBeenCalled();
+    expect(skippedStatus.providers['local-neural'].hasPiperBinary).toBe(false);
+    expect(skippedStatus.providers['local-neural'].hasCachedLocalFiles).toBe(false);
+
+    // System PATH piper alone does NOT mark hasCachedLocalFiles as true
+    const pathOnlyStatus = service.getStatus();
+    expect(whichMock).toHaveBeenCalled();
+    expect(pathOnlyStatus.providers['local-neural']).toMatchObject({
+      hasPiperBinary: true,
+      hasCachedLocalFiles: false,
+      installedLocales: [],
+    });
+
+    // Uninstall when nothing is cached ignores ENOENT cleanly
+    const emptyUninstall = await service.uninstallLocalVoices();
+    expect(emptyUninstall.providers['local-neural'].hasCachedLocalFiles).toBe(false);
+
+    // Populate cached model and cached binary inside cacheDir
+    const modelsDir = path.join(cacheDir, 'models');
+    const binPiperDir = path.join(cacheDir, 'bin', 'piper');
+    fs.mkdirSync(modelsDir, { recursive: true });
+    fs.mkdirSync(binPiperDir, { recursive: true });
+    fs.writeFileSync(path.join(modelsDir, `${CURATED_PIPER_VOICES.en.id}.onnx`), 'onnx');
+    fs.writeFileSync(path.join(modelsDir, `${CURATED_PIPER_VOICES.en.id}.onnx.json`), '{}');
+    fs.writeFileSync(path.join(binPiperDir, 'piper'), 'bin');
+
+    const populatedStatus = service.getStatus();
+    expect(populatedStatus.providers['local-neural']).toMatchObject({
+      hasCachedLocalFiles: true,
+      installedLocales: ['en'],
+    });
+
+    // Uninstall removes models and bin inside cacheDir, leaves config & outside files untouched
+    const afterUninstall = await service.uninstallLocalVoices();
+    expect(afterUninstall.providers['local-neural']).toMatchObject({
+      hasCachedLocalFiles: false,
+      installedLocales: [],
+    });
+    expect(fs.existsSync(modelsDir)).toBe(false);
+    expect(fs.existsSync(path.join(cacheDir, 'bin'))).toBe(false);
+    expect(fs.existsSync(outsideSentinel)).toBe(true);
+    expect(fs.readFileSync(outsideSentinel, 'utf8')).toBe('important user file');
+    expect(fs.existsSync(configStore.configPath)).toBe(true);
+    expect(configStore.load().enabled).toBe(true);
+  });
 });
