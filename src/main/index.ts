@@ -17,6 +17,10 @@ import {
   mapKeyInputToNavAction,
   type BrowserNavAction,
   type BrowserNavigationState,
+  type VoiceLocale,
+  type VoiceSynthesisRequest,
+  type VoiceTranscriptionRequest,
+  type VoiceUpdateConfigInput,
   type WalkthroughEngine,
 } from '../core/index.js';
 import type {
@@ -27,6 +31,8 @@ import { createElectronCdpAdapter } from './electron-cdp-adapter.js';
 import { createLocalGitDiffProvider } from './git-diff-reader.js';
 import { fetchLinkPreview } from './link-preview.js';
 import { isTrustedLocalHost } from './trusted-hosts.js';
+import { createVoiceConfigStore } from './voice-config.js';
+import { createVoiceService, type VoiceService } from './voice-providers.js';
 
 function parseNonNegativeInt(raw: string | undefined, fallback: number): number {
   if (!raw) return fallback;
@@ -48,6 +54,8 @@ let unsubscribeEngine: (() => void) | null = null;
 let gestureNavListener: ((event: Electron.IpcMainEvent, payload: unknown) => void) | null = null;
 let lastSwipeNavAt = 0;
 const SWIPE_NAV_COOLDOWN_MS = 900;
+const voiceConfigStore = createVoiceConfigStore();
+const voiceService: VoiceService = createVoiceService({ configStore: voiceConfigStore });
 
 function getBrowserNavigationState(): BrowserNavigationState {
   if (!browserView || browserView.webContents.isDestroyed()) {
@@ -288,6 +296,11 @@ const IPC_HANDLE_CHANNELS = [
   'glassbox:browser-go-back',
   'glassbox:browser-go-forward',
   'glassbox:browser-reload',
+  'glassbox:voice:status',
+  'glassbox:voice:update-config',
+  'glassbox:voice:synthesize',
+  'glassbox:voice:transcribe',
+  'glassbox:voice:install-local',
 ] as const;
 
 function unregisterIpcHandlers(): void {
@@ -408,6 +421,19 @@ function registerIpcHandlers(
   ipcMain.handle('glassbox:browser-reload', () => {
     executeBrowserNav('reload');
   });
+  ipcMain.handle('glassbox:voice:status', () => voiceService.getStatus());
+  ipcMain.handle('glassbox:voice:update-config', (_e, patch: VoiceUpdateConfigInput) =>
+    voiceService.updateConfig(patch),
+  );
+  ipcMain.handle('glassbox:voice:synthesize', (_e, req: VoiceSynthesisRequest) =>
+    voiceService.synthesizeSpeech(req),
+  );
+  ipcMain.handle('glassbox:voice:transcribe', (_e, req: VoiceTranscriptionRequest) =>
+    voiceService.transcribeSpeech(req),
+  );
+  ipcMain.handle('glassbox:voice:install-local', (_e, locale: VoiceLocale) =>
+    voiceService.installLocalVoice(locale),
+  );
 
   gestureNavListener = (event, payload) => {
     if (!browserView || browserView.webContents.isDestroyed()) return;

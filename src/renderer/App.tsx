@@ -5,6 +5,20 @@ import {
   type BrowserNavAction,
 } from '../core/navigation-gestures.js';
 import type { ChatMessage, WalkthroughSessionState } from '../core/types.js';
+import {
+  createVoiceController,
+  resolveChatReplyNarration,
+  resolveCodeStopNarration,
+  resolveStepNarration,
+  type VoiceClock,
+  type VoiceControllerSnapshot,
+  type VoiceLocale,
+  type VoiceOption,
+  type VoiceRuntimeStatus,
+  type VoiceSttProvider,
+  type VoiceTtsProvider,
+  type VoiceUpdateConfigInput,
+} from '../core/voice.js';
 import { ChatPanel } from './components/ChatPanel.js';
 import { CodeWalkthroughView } from './components/CodeWalkthroughView.js';
 import { getGuidedTourSteps } from './components/demo-tour-steps.js';
@@ -13,9 +27,19 @@ import { GuidedTourOverlay } from './components/GuidedTourOverlay.js';
 import { LinkPreviewModal } from './components/LinkPreviewModal.js';
 import { StepInspector } from './components/StepInspector.js';
 import { TransportBar } from './components/TransportBar.js';
+import { VoiceControls } from './components/VoiceControls.js';
+import { VoiceSettingsModal } from './components/VoiceSettingsModal.js';
 import { I18nProvider, isSupportedLocale, useI18n } from './i18n/context.js';
 import { SUPPORTED_LOCALES } from './i18n/types.js';
 import type { BrowserNavigationState, GlassboxApi } from './ipc-types.js';
+import { createBrowserVoiceAdapters } from './voice/browser-voice.js';
+
+export interface AppVoiceAdapters {
+  tts?: VoiceTtsProvider;
+  stt?: VoiceSttProvider;
+  listBrowserVoices?: (locale: VoiceLocale) => VoiceOption[];
+  clock?: VoiceClock;
+}
 
 export interface AppProps {
   api?: GlassboxApi;
@@ -23,6 +47,15 @@ export interface AppProps {
   tourOpen?: boolean;
   onTourOpenChange?: (open: boolean) => void;
   tourAutoAdvanceDelayMs?: number;
+  voiceAdapters?: AppVoiceAdapters;
+}
+
+function getActiveVoiceId(
+  status: VoiceRuntimeStatus | null,
+  locale: VoiceLocale,
+): string | undefined {
+  const configured = status?.config.voiceByLocale?.[locale]?.trim();
+  return configured ? configured : undefined;
 }
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -51,6 +84,7 @@ function AppInner({
   tourOpen,
   onTourOpenChange,
   tourAutoAdvanceDelayMs = 900,
+  voiceAdapters,
 }: AppProps) {
   const { locale, setLocale, t } = useI18n();
   const resolvedApi = api ?? (typeof window !== 'undefined' ? window.glassbox : undefined);
@@ -72,6 +106,9 @@ function AppInner({
   const [tourRunStepExecuted, setTourRunStepExecuted] = useState(false);
   const [tourChatActionTriggered, setTourChatActionTriggered] = useState(false);
   const [linkPreview, setLinkPreview] = useState<{ url: string; label?: string } | null>(null);
+  const [voiceStatus, setVoiceStatus] = useState<VoiceRuntimeStatus | null>(null);
+  const [voiceSettingsOpen, setVoiceSettingsOpen] = useState(false);
+  const [isTestingVoice, setIsTestingVoice] = useState(false);
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const urlInputRef = useRef<HTMLInputElement | null>(null);
@@ -82,6 +119,21 @@ function AppInner({
   const setTourOpenRef = useRef<(next: boolean) => void>(() => undefined);
   const tourRunStepBaselineRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
+  const voiceStatusRef = useRef<VoiceRuntimeStatus | null>(null);
+  const sessionRef = useRef<WalkthroughSessionState | null>(null);
+  const viewModeRef = useRef<'live' | 'code'>('live');
+  const resolvedApiRef = useRef(resolvedApi);
+  const voiceAdaptersRef = useRef(voiceAdapters);
+  const onVoiceAdvanceRef = useRef<() => void | Promise<void>>(() => undefined);
+  const onVoiceTranscriptRef = useRef<(text: string) => void | Promise<void>>(() => undefined);
+  const lastAutoPlayedKeyRef = useRef<string | null>(null);
+  const lastSpokenAgentMsgIdRef = useRef<string | null>(null);
+  const initializedChatSessionIdRef = useRef<string | null>(null);
+
+  sessionRef.current = session;
+  viewModeRef.current = viewMode;
+  resolvedApiRef.current = resolvedApi;
+  voiceAdaptersRef.current = voiceAdapters;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -90,10 +142,116 @@ function AppInner({
     };
   }, []);
 
+  const browserVoiceAdapters = useMemo(
+    () =>
+      createBrowserVoiceAdapters({
+        api: resolvedApi,
+        getStatus: () => voiceStatusRef.current,
+      }),
+    [resolvedApi],
+  );
+
+  const voiceController = useMemo(() => {
+    const ttsProxy: VoiceTtsProvider = {
+      speak: (req) => (voiceAdaptersRef.current?.tts ?? browserVoiceAdapters.tts).speak(req),
+      stop: () => (voiceAdaptersRef.current?.tts ?? browserVoiceAdapters.tts).stop?.(),
+    };
+    const sttProxy: VoiceSttProvider = {
+      listenAndTranscribe: (req) =>
+        (voiceAdaptersRef.current?.stt ?? browserVoiceAdapters.stt).listenAndTranscribe(req),
+      stopListening: () =>
+        (voiceAdaptersRef.current?.stt ?? browserVoiceAdapters.stt).stopListening?.(),
+    };
+    return createVoiceController({
+      tts: ttsProxy,
+      stt: sttProxy,
+      ...(voiceAdaptersRef.current?.clock ? { clock: voiceAdaptersRef.current.clock } : {}),
+      onAdvance: () => onVoiceAdvanceRef.current(),
+      onTranscript: (transcript) => onVoiceTranscriptRef.current(transcript),
+    });
+  }, [browserVoiceAdapters]);
+
+  const [voiceSnapshot, setVoiceSnapshot] = useState<VoiceControllerSnapshot>(() =>
+    voiceController.getSnapshot(),
+  );
+
+  useEffect(() => {
+    setVoiceSnapshot(voiceController.getSnapshot());
+    const unsubscribe = voiceController.subscribe((next) => {
+      setVoiceSnapshot(next);
+    });
+    return () => {
+      unsubscribe();
+      voiceController.dispose();
+    };
+  }, [voiceController]);
+
+  const applyVoiceStatus = useCallback(
+    (nextStatus: VoiceRuntimeStatus) => {
+      voiceStatusRef.current = nextStatus;
+      setVoiceStatus(nextStatus);
+      voiceController.setMuted(nextStatus.config.muted);
+      voiceController.setRate(nextStatus.config.rate);
+      voiceController.setReadRepliesAloud(nextStatus.config.readRepliesAloud);
+      voiceController.setAutoPlayBeatMs(nextStatus.config.autoPlayBeatMs);
+    },
+    [voiceController],
+  );
+
+  useEffect(() => {
+    if (!resolvedApi?.getVoiceStatus) return;
+    let active = true;
+    void resolvedApi
+      .getVoiceStatus()
+      .then((status) => {
+        if (!active || !mountedRef.current) return;
+        applyVoiceStatus(status);
+      })
+      .catch(() => {
+        // Keep browser Web Speech defaults when voice status is unavailable.
+      });
+    return () => {
+      active = false;
+    };
+  }, [resolvedApi, applyVoiceStatus]);
+
+  const handleUpdateVoiceConfig = useCallback(
+    async (patch: VoiceUpdateConfigInput) => {
+      if (patch.muted !== undefined) {
+        voiceController.setMuted(patch.muted);
+      }
+      if (patch.rate !== undefined) {
+        voiceController.setRate(patch.rate);
+      }
+      if (patch.readRepliesAloud !== undefined) {
+        voiceController.setReadRepliesAloud(patch.readRepliesAloud);
+      }
+      if (patch.autoPlayBeatMs !== undefined) {
+        voiceController.setAutoPlayBeatMs(patch.autoPlayBeatMs);
+      }
+      if (!resolvedApi?.updateVoiceConfig) return;
+      const updated = await resolvedApi.updateVoiceConfig(patch);
+      if (!mountedRef.current) return;
+      applyVoiceStatus(updated);
+    },
+    [resolvedApi, voiceController, applyVoiceStatus],
+  );
+
+  const handleInstallLocalVoice = useCallback(
+    async (targetLocale: VoiceLocale) => {
+      if (!resolvedApi?.installLocalVoice) return;
+      const updated = await resolvedApi.installLocalVoice(targetLocale);
+      if (!mountedRef.current) return;
+      applyVoiceStatus(updated);
+    },
+    [resolvedApi, applyVoiceStatus],
+  );
+
   const isTourOpen = tourOpen ?? internalTourOpen;
   const setTourOpen = useCallback(
     (next: boolean) => {
       if (next) {
+        voiceController.interrupt();
         setTourStepIndex(0);
       }
       if (tourOpen === undefined) {
@@ -101,16 +259,17 @@ function AppInner({
       }
       onTourOpenChange?.(next);
     },
-    [tourOpen, onTourOpenChange],
+    [tourOpen, onTourOpenChange, voiceController],
   );
 
   useEffect(() => {
     if (isTourOpen && !prevTourOpenRef.current) {
+      voiceController.interrupt();
       setTourStepIndex(0);
       setCodeDrawerOpen(false);
     }
     prevTourOpenRef.current = isTourOpen;
-  }, [isTourOpen]);
+  }, [isTourOpen, voiceController]);
 
   isTourOpenRef.current = isTourOpen;
   setTourOpenRef.current = setTourOpen;
@@ -216,6 +375,9 @@ function AppInner({
       if (!nextState) {
         const hadSession = lastSessionIdRef.current !== null;
         lastSessionIdRef.current = null;
+        initializedChatSessionIdRef.current = null;
+        lastSpokenAgentMsgIdRef.current = null;
+        voiceController.interrupt();
         setViewMode('live');
         setCodeDrawerOpen(false);
         setLinkPreview(null);
@@ -231,6 +393,21 @@ function AppInner({
       const isNewSession = lastSessionIdRef.current !== nextState.sessionId;
       lastSessionIdRef.current = nextState.sessionId;
 
+      if (isNewSession || initializedChatSessionIdRef.current !== nextState.sessionId) {
+        initializedChatSessionIdRef.current = nextState.sessionId;
+        let lastAgentId: string | null = null;
+        for (let i = nextState.chat.length - 1; i >= 0; i -= 1) {
+          if (nextState.chat[i]?.sender === 'agent') {
+            lastAgentId = nextState.chat[i]!.id;
+            break;
+          }
+        }
+        lastSpokenAgentMsgIdRef.current = lastAgentId;
+        if (isNewSession) {
+          voiceController.interrupt();
+        }
+      }
+
       if (nextState.steps.length === 0 && nextState.codeWalkthrough) {
         setViewMode('code');
         if (isNewSession) {
@@ -241,7 +418,7 @@ function AppInner({
         setCodeDrawerOpen(false);
       }
     },
-    [],
+    [voiceController],
   );
 
   useEffect(() => {
@@ -358,7 +535,308 @@ function AppInner({
     session.viewingSnapshotIndex === null &&
     !diagramModalOpen &&
     !linkPreview &&
+    !voiceSettingsOpen &&
     (!isTourOpen || tourNeedsLiveBrowser);
+
+  onVoiceAdvanceRef.current = async () => {
+    const currentSession = sessionRef.current;
+    const apiClient = resolvedApiRef.current;
+    if (
+      !currentSession ||
+      !apiClient ||
+      isTourOpenRef.current ||
+      currentSession.agentState === 'ended'
+    ) {
+      voiceController.pauseAutoPlay();
+      return;
+    }
+
+    if (viewModeRef.current === 'live') {
+      if (currentSession.currentStepIndex < currentSession.steps.length - 1) {
+        const next = await apiClient.runNextStep(currentSession.sessionId);
+        if (mountedRef.current) {
+          setSession(next);
+        }
+      } else {
+        voiceController.pauseAutoPlay();
+      }
+      return;
+    }
+
+    const cw = currentSession.codeWalkthrough;
+    if (cw && cw.selectedStopIndex < cw.stops.length - 1) {
+      const next = await apiClient.selectCodeStop(
+        currentSession.sessionId,
+        cw.selectedStopIndex + 1,
+      );
+      if (mountedRef.current) {
+        setSession(next);
+      }
+    } else {
+      voiceController.pauseAutoPlay();
+    }
+  };
+
+  onVoiceTranscriptRef.current = async (transcript: string) => {
+    const currentSession = sessionRef.current;
+    const apiClient = resolvedApiRef.current;
+    if (!currentSession || !apiClient || currentSession.agentState === 'ended') {
+      return;
+    }
+    if (viewModeRef.current === 'code') {
+      setCodeDrawerOpen(true);
+    }
+    const msg = await apiClient.postUserMessage(currentSession.sessionId, transcript);
+    if (mountedRef.current) {
+      setSession((prev) => appendChatMessage(prev, msg));
+    }
+  };
+
+  // Auto-Play narration & step/stop advancement loop.
+  useEffect(() => {
+    if (
+      !voiceSnapshot.autoPlayActive ||
+      isTourOpen ||
+      !session ||
+      session.agentState === 'ended'
+    ) {
+      if (!voiceSnapshot.autoPlayActive) {
+        lastAutoPlayedKeyRef.current = null;
+      }
+      return;
+    }
+
+    const voiceId = getActiveVoiceId(voiceStatusRef.current, locale);
+
+    if (viewMode === 'live') {
+      if (session.viewingSnapshotIndex !== null) {
+        return;
+      }
+      if (session.currentStepIndex < 0) {
+        const startKey = `live-start:${session.sessionId}`;
+        if (lastAutoPlayedKeyRef.current === startKey) return;
+        lastAutoPlayedKeyRef.current = startKey;
+        if (resolvedApi) {
+          void resolvedApi.runNextStep(session.sessionId).then((next) => {
+            if (mountedRef.current) {
+              setSession(next);
+            }
+          });
+        }
+        return;
+      }
+
+      const idx = session.currentStepIndex;
+      const step = session.steps[idx];
+      if (!step || step.status === 'running') {
+        return;
+      }
+      if (step.status === 'failed') {
+        voiceController.pauseAutoPlay();
+        return;
+      }
+
+      const key = `live:${session.sessionId}:${idx}`;
+      if (lastAutoPlayedKeyRef.current === key) return;
+      lastAutoPlayedKeyRef.current = key;
+
+      const hasNext = idx < session.steps.length - 1;
+      void voiceController.narrateAndMaybeAdvance(
+        resolveStepNarration(step.spec),
+        locale,
+        {
+          ...(voiceId ? { voiceId } : {}),
+          hasNext,
+        },
+      );
+      return;
+    }
+
+    const cw = session.codeWalkthrough;
+    if (!cw || cw.stops.length === 0) {
+      voiceController.pauseAutoPlay();
+      return;
+    }
+
+    const stopIdx = Math.min(Math.max(0, cw.selectedStopIndex), cw.stops.length - 1);
+    const stop = cw.stops[stopIdx];
+    if (!stop) {
+      voiceController.pauseAutoPlay();
+      return;
+    }
+
+    const key = `code:${session.sessionId}:${stopIdx}:${stop.id}`;
+    if (lastAutoPlayedKeyRef.current === key) return;
+    lastAutoPlayedKeyRef.current = key;
+
+    const hasNext = stopIdx < cw.stops.length - 1;
+    void voiceController.narrateAndMaybeAdvance(
+      resolveCodeStopNarration(stop),
+      locale,
+      {
+        ...(voiceId ? { voiceId } : {}),
+        hasNext,
+      },
+    );
+  }, [
+    voiceSnapshot.autoPlayActive,
+    isTourOpen,
+    session,
+    viewMode,
+    locale,
+    resolvedApi,
+    voiceController,
+  ]);
+
+  // Speak new agent replies aloud when enabled.
+  useEffect(() => {
+    if (!session || initializedChatSessionIdRef.current !== session.sessionId) {
+      return;
+    }
+    let lastAgentMsg: ChatMessage | undefined;
+    for (let i = session.chat.length - 1; i >= 0; i -= 1) {
+      if (session.chat[i]?.sender === 'agent') {
+        lastAgentMsg = session.chat[i];
+        break;
+      }
+    }
+    if (!lastAgentMsg || lastAgentMsg.id === lastSpokenAgentMsgIdRef.current) {
+      return;
+    }
+    lastSpokenAgentMsgIdRef.current = lastAgentMsg.id;
+
+    if (
+      !voiceSnapshot.readRepliesAloud ||
+      voiceSnapshot.muted ||
+      isTourOpen ||
+      session.agentState === 'ended'
+    ) {
+      return;
+    }
+
+    const voiceId = getActiveVoiceId(voiceStatusRef.current, locale);
+    void voiceController.speak(resolveChatReplyNarration(lastAgentMsg), locale, {
+      ...(voiceId ? { voiceId } : {}),
+    });
+  }, [
+    session,
+    voiceSnapshot.readRepliesAloud,
+    voiceSnapshot.muted,
+    isTourOpen,
+    locale,
+    voiceController,
+  ]);
+
+  const handleToggleAutoPlay = useCallback(() => {
+    const snap = voiceController.getSnapshot();
+    if (snap.autoPlayActive) {
+      voiceController.pauseAutoPlay();
+      return;
+    }
+    if (isTourOpenRef.current) return;
+    if (snap.muted) {
+      void handleUpdateVoiceConfig({ muted: false });
+    }
+    lastAutoPlayedKeyRef.current = null;
+    voiceController.startAutoPlay();
+  }, [voiceController, handleUpdateVoiceConfig]);
+
+  const handleSpeakOrStop = useCallback(() => {
+    const snap = voiceController.getSnapshot();
+    if (snap.state === 'speaking') {
+      voiceController.interrupt();
+      return;
+    }
+    const currentSession = sessionRef.current;
+    if (!currentSession) return;
+    if (snap.muted) {
+      void handleUpdateVoiceConfig({ muted: false });
+    }
+    const voiceId = getActiveVoiceId(voiceStatusRef.current, locale);
+    if (viewMode === 'code' && currentSession.codeWalkthrough) {
+      const stops = currentSession.codeWalkthrough.stops;
+      const idx = Math.min(
+        Math.max(0, currentSession.codeWalkthrough.selectedStopIndex),
+        Math.max(0, stops.length - 1),
+      );
+      const stop = stops[idx];
+      if (!stop) return;
+      void voiceController.speak(resolveCodeStopNarration(stop), locale, {
+        ...(voiceId ? { voiceId } : {}),
+      });
+      return;
+    }
+    const targetIdx =
+      currentSession.viewingSnapshotIndex !== null
+        ? currentSession.viewingSnapshotIndex
+        : currentSession.currentStepIndex >= 0
+          ? currentSession.currentStepIndex
+          : 0;
+    const step = currentSession.steps[targetIdx];
+    if (!step) return;
+    void voiceController.speak(resolveStepNarration(step.spec), locale, {
+      ...(voiceId ? { voiceId } : {}),
+    });
+  }, [voiceController, handleUpdateVoiceConfig, locale, viewMode]);
+
+  const handleTogglePushToTalk = useCallback(() => {
+    const currentSession = sessionRef.current;
+    if (!currentSession || currentSession.agentState === 'ended') return;
+    const snap = voiceController.getSnapshot();
+    if (snap.state === 'listening') {
+      voiceController.stopPushToTalk();
+      return;
+    }
+    if (snap.state === 'transcribing' || snap.state === 'waiting_agent') {
+      return;
+    }
+    void voiceController.startPushToTalk(locale);
+  }, [voiceController, locale]);
+
+  const handleTestVoice = useCallback(() => {
+    if (voiceController.getSnapshot().muted) {
+      void handleUpdateVoiceConfig({ muted: false });
+    }
+    setIsTestingVoice(true);
+    const voiceId = getActiveVoiceId(voiceStatusRef.current, locale);
+    void voiceController
+      .speak(t.voice.testSampleSentence, locale, {
+        ...(voiceId ? { voiceId } : {}),
+      })
+      .finally(() => {
+        if (mountedRef.current) {
+          setIsTestingVoice(false);
+        }
+      });
+  }, [voiceController, handleUpdateVoiceConfig, locale, t.voice.testSampleSentence]);
+
+  // Global Alt+V shortcut to toggle Push-to-Talk.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        !event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        event.repeat
+      ) {
+        return;
+      }
+      const isKeyV =
+        event.code === 'KeyV' || event.key === 'v' || event.key === 'V';
+      if (!isKeyV) return;
+      if (isEditableTarget(event.target)) return;
+      const currentSession = sessionRef.current;
+      if (!currentSession || currentSession.agentState === 'ended' || voiceSettingsOpen) {
+        return;
+      }
+      event.preventDefault();
+      handleTogglePushToTalk();
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [voiceSettingsOpen, handleTogglePushToTalk]);
 
   const tourPreviewStep = useMemo(() => {
     if (!session) return null;
@@ -395,6 +873,7 @@ function AppInner({
   const sendUserChatMessage = useCallback(
     (text: string) => {
       if (!resolvedApi || !session || session.agentState === 'ended') return;
+      voiceController.interrupt();
       const isTourAgentChat = isTourOpen && activeTourStep?.id === 'agent-chat';
       const shouldShowLiveBrowserBeforeSend =
         isTourAgentChat &&
@@ -436,6 +915,7 @@ function AppInner({
       diagramModalOpen,
       linkPreview,
       pushBrowserBounds,
+      voiceController,
     ],
   );
 
@@ -467,6 +947,39 @@ function AppInner({
       ? session.steps[session.viewingSnapshotIndex] ?? null
       : null;
 
+  const canNarrateLive = Boolean(session && session.steps.length > 0);
+  const canNarrateCode = Boolean(session?.codeWalkthrough?.stops.length);
+  const canTalk = Boolean(session && session.agentState !== 'ended');
+
+  const renderVoiceControls = (mode: 'live' | 'code') => {
+    const canNarrate = mode === 'code' ? canNarrateCode : canNarrateLive;
+    const canAutoPlay = canNarrate && canTalk;
+    return (
+      <VoiceControls
+        snapshot={voiceSnapshot}
+        canNarrate={canNarrate}
+        canAutoPlay={canAutoPlay}
+        canTalk={canTalk}
+        onToggleAutoPlay={handleToggleAutoPlay}
+        onSpeakOrStop={handleSpeakOrStop}
+        onTogglePushToTalk={handleTogglePushToTalk}
+        onOpenSettings={() => {
+          voiceController.interrupt();
+          setVoiceSettingsOpen(true);
+        }}
+        onDismissError={() => voiceController.clearError()}
+      />
+    );
+  };
+
+  const browserVoices = useMemo(
+    () =>
+      (voiceAdaptersRef.current?.listBrowserVoices ?? browserVoiceAdapters.listBrowserVoices)(
+        locale,
+      ),
+    [browserVoiceAdapters, locale, voiceSettingsOpen],
+  );
+
   return (
     <div className="gb-shell">
       <header className="gb-topbar">
@@ -493,7 +1006,10 @@ function AppInner({
               aria-selected={viewMode === 'live'}
               className={`gb-seg-btn ${viewMode === 'live' ? 'gb-seg-btn--active' : ''}`}
               disabled={session.steps.length === 0}
-              onClick={() => setViewMode('live')}
+              onClick={() => {
+                voiceController.interrupt();
+                setViewMode('live');
+              }}
             >
               {t.topBar.liveWalkthroughTab}
             </button>
@@ -505,6 +1021,7 @@ function AppInner({
               data-tour="code-tab"
               disabled={!session.codeWalkthrough}
               onClick={() => {
+                voiceController.interrupt();
                 setViewMode('code');
                 if (isTourOpen && activeTourStep?.id === 'code-tab') {
                   setTourStepIndex((prev) => Math.min(prev + 1, tourSteps.length - 1));
@@ -656,6 +1173,7 @@ function AppInner({
             disabled={!session || session.agentState === 'ended'}
             onClick={() => {
               if (!resolvedApi || !session) return;
+              voiceController.interrupt();
               void resolvedApi.endSession(session.sessionId).then((next) => setSession(next));
             }}
           >
@@ -672,6 +1190,8 @@ function AppInner({
           diagramModalOpen={diagramModalOpen}
           onDiagramModalOpenChange={setDiagramModalOpen}
           tourOpen={isTourOpen}
+          voiceControls={renderVoiceControls('code')}
+          onInterruptVoice={() => voiceController.interrupt()}
           onSelectStop={(index) => {
             if (!resolvedApi) return;
             void resolvedApi
@@ -690,12 +1210,14 @@ function AppInner({
           }}
           onSendMessage={(text) => {
             if (!resolvedApi) return;
+            voiceController.interrupt();
             void resolvedApi
               .postUserMessage(session.sessionId, text)
               .then((msg) => setSession((prev) => appendChatMessage(prev, msg)));
           }}
           onLinkClick={handleChatLinkClick}
           onJumpToLiveStep={(stepId) => {
+            voiceController.interrupt();
             if (isTourOpen) {
               setTourOpen(false);
             }
@@ -729,20 +1251,24 @@ function AppInner({
           {session ? (
             <TransportBar
               session={session}
+              voiceControls={renderVoiceControls('live')}
               onSelectSnapshot={(stepIndex) => {
                 if (!resolvedApi) return;
+                voiceController.interrupt();
                 void resolvedApi
                   .selectSnapshot(session.sessionId, stepIndex)
                   .then((next) => setSession(next));
               }}
               onReturnToLive={() => {
                 if (!resolvedApi) return;
+                voiceController.interrupt();
                 void resolvedApi
                   .returnToLive(session.sessionId)
                   .then((next) => setSession(next));
               }}
               onRunNextStep={() => {
                 if (!resolvedApi) return;
+                voiceController.interrupt();
                 const triggeredDuringTour = isTourOpen && activeTourStep?.id === 'run-next-step';
                 void resolvedApi.runNextStep(session.sessionId).then((next) => {
                   if (!mountedRef.current) return;
@@ -754,6 +1280,7 @@ function AppInner({
               }}
               onReplayFromStart={() => {
                 if (!resolvedApi) return;
+                voiceController.interrupt();
                 const triggeredDuringTour = isTourOpen && activeTourStep?.id === 'run-next-step';
                 void resolvedApi.replayFromStart(session.sessionId).then((next) => {
                   if (!mountedRef.current) return;
@@ -807,6 +1334,7 @@ function AppInner({
                     className="gb-btn gb-btn--sm"
                     onClick={() => {
                       if (!resolvedApi) return;
+                      voiceController.interrupt();
                       void resolvedApi
                         .returnToLive(session.sessionId)
                         .then((next) => setSession(next));
@@ -949,7 +1477,8 @@ function AppInner({
           session !== null &&
           session.agentState !== 'ended' &&
           !diagramModalOpen &&
-          !linkPreview
+          !linkPreview &&
+          !voiceSettingsOpen
         }
         steps={tourSteps}
         stepIndex={activeTourStepIndex}
@@ -971,6 +1500,7 @@ function AppInner({
             ? { onFetchPreview: (url) => resolvedApi.fetchLinkPreview!(url) }
             : {})}
           onOpenInGlassbox={(url) => {
+            voiceController.interrupt();
             setViewMode('live');
             setUrlInput(url);
             void resolvedApi?.navigateBrowser(url);
@@ -987,6 +1517,18 @@ function AppInner({
           onClose={() => setLinkPreview(null)}
         />
       ) : null}
+
+      <VoiceSettingsModal
+        open={voiceSettingsOpen}
+        status={voiceStatus}
+        browserVoices={browserVoices}
+        activeLocale={locale}
+        isTestingVoice={isTestingVoice}
+        onUpdateConfig={handleUpdateVoiceConfig}
+        onInstallLocalVoice={handleInstallLocalVoice}
+        onTestVoice={handleTestVoice}
+        onClose={() => setVoiceSettingsOpen(false)}
+      />
     </div>
   );
 }

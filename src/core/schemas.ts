@@ -104,6 +104,7 @@ export const WalkthroughStepSpecSchema = z.object({
   id: z.string().min(1),
   title: z.string().min(1),
   headline: z.string().min(1),
+  narration: z.string().trim().min(1).optional(),
   action: StepActionSchema,
   spotlightLabel: z.string().optional(),
   highlights: z.array(StepHighlightSpecSchema).optional(),
@@ -155,6 +156,15 @@ export const PlanEditOpSchema = z.discriminatedUnion('op', [
   }),
 ]);
 
+export const ChatMessageSchema = z.object({
+  id: z.string().min(1),
+  sender: z.enum(['user', 'agent', 'system']),
+  text: z.string().min(1),
+  narration: z.string().trim().min(1).optional(),
+  stepIndex: z.number().int().optional(),
+  timestamp: z.number(),
+});
+
 export const CodeWalkthroughTagSchema = z.enum(['key-change', 'context', 'normal']);
 
 export const CodeWalkthroughHunkRefSchema = z.object({
@@ -170,6 +180,7 @@ export const CodeWalkthroughStopSpecSchema = z.object({
   title: z.string().min(1),
   tag: CodeWalkthroughTagSchema.optional(),
   summary: z.string().min(1),
+  narration: z.string().trim().min(1).optional(),
   observations: z.string().optional(),
   linkedStepId: z.string().min(1).optional(),
   activePath: DiagramActivePathSchema.optional(),

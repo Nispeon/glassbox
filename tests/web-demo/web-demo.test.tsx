@@ -355,4 +355,56 @@ describe('GitHub Pages Web Demo', () => {
 
     unsubscribe?.();
   });
+
+  it('provides browser-only Web Speech voice status/settings persistence and rejects desktop-only voice IPCs', async () => {
+    let iframeEl: HTMLIFrameElement | null = null;
+    const api = createWebDemoApi({
+      getIframe: () => iframeEl,
+      ...FAST_DEMO_OPTIONS,
+    });
+
+    const initialStatus = await api.getVoiceStatus?.();
+    expect(initialStatus?.isDesktop).toBe(false);
+    expect(initialStatus?.config.provider).toBe('web-speech');
+    expect(initialStatus?.providers['web-speech'].available).toBe(true);
+    expect(initialStatus?.providers['local-neural'].available).toBe(false);
+    expect(initialStatus?.providers['cloud-byok'].available).toBe(false);
+
+    const updatedStatus = await api.updateVoiceConfig?.({
+      rate: 1.4,
+      muted: true,
+      readRepliesAloud: false,
+      provider: 'cloud-byok',
+      openAiApiKey: 'sk-should-not-persist',
+    });
+    expect(updatedStatus?.config.rate).toBe(1.4);
+    expect(updatedStatus?.config.muted).toBe(true);
+    expect(updatedStatus?.config.readRepliesAloud).toBe(false);
+    expect(updatedStatus?.config.provider).toBe('web-speech');
+    expect(updatedStatus?.config.hasOpenAiKey).toBe(false);
+
+    await expect(
+      api.synthesizeSpeech?.({ text: 'Hello', locale: 'en' }),
+    ).rejects.toThrow(/desktop app/i);
+    await expect(
+      api.transcribeSpeech?.({
+        audioBase64: 'AAAA',
+        mimeType: 'audio/wav',
+        locale: 'en',
+      }),
+    ).rejects.toThrow(/desktop app/i);
+    await expect(api.installLocalVoice?.('en')).rejects.toThrow(/desktop app/i);
+  });
+
+  it('renders VoiceControls in WebDemoApp and shows Desktop-only badges for local/cloud in VoiceSettingsModal', async () => {
+    const user = userEvent.setup();
+    render(<WebDemoApp demoOptions={FAST_DEMO_OPTIONS} autoStartTour={false} />);
+
+    expect(await screen.findByTestId('voice-controls')).toBeInTheDocument();
+    await user.click(screen.getByTestId('voice-settings-btn'));
+
+    const dialog = await screen.findByRole('dialog', { name: /voice settings/i });
+    expect(within(dialog).getByText('Ready')).toBeInTheDocument();
+    expect(within(dialog).getAllByText('Desktop only')).toHaveLength(2);
+  });
 });

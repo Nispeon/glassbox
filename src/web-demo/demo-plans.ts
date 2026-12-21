@@ -124,6 +124,8 @@ export function buildWebDemoLivePlan(baseUrl = DEMO_BASE_URL): WalkthroughPlan {
         title: 'Load Express Checkout & Connect WebSocket',
         headline:
           'Opens the checkout page, checks the current session cookie via GET /api/me, and establishes a live /ws fulfillment socket.',
+        narration:
+          'First, let us open the express checkout page. Right as it loads, the app checks whether you already have an active session and opens a live WebSocket stream for order updates.',
         action: { type: 'goto', url: '/' },
         spotlightLabel: 'Initial Page Load + /ws',
         highlights: [
@@ -167,6 +169,8 @@ export function buildWebDemoLivePlan(baseUrl = DEMO_BASE_URL): WalkthroughPlan {
         title: 'Sign In & Mint Session Cookie',
         headline:
           'Clicks Sign in to authenticate alex@acme.dev, set the HttpOnly gb_demo_session cookie, and auto-fill the receipt email.',
+        narration:
+          'Next, I will sign in as Alex. That mints a secure session cookie on the server and automatically fills in the receipt email for checkout.',
         action: {
           type: 'click',
           locator: { by: 'role', role: 'button', name: 'Sign in' },
@@ -200,6 +204,8 @@ export function buildWebDemoLivePlan(baseUrl = DEMO_BASE_URL): WalkthroughPlan {
         title: 'Enter Promo Code SAVE20',
         headline:
           'Fills the accessible Promo code input with SAVE20 to prepare a 20% discount validation request.',
+        narration:
+          'Now let us enter the promo code SAVE20 so we can test a twenty percent discount before submitting the order.',
         action: {
           type: 'fill',
           locator: { by: 'label', label: 'Promo code' },
@@ -230,6 +236,8 @@ export function buildWebDemoLivePlan(baseUrl = DEMO_BASE_URL): WalkthroughPlan {
         title: 'Validate Promo & Recalculate Order Total',
         headline:
           'Clicks Apply promo to hit POST /api/promo, apply a 20% discount, and drop the Pro Seat Pack total from $120.00 to $96.00.',
+        narration:
+          'Clicking Apply promo sends the code to the server, applies the twenty percent discount, and drops the order total from one hundred twenty dollars down to ninety-six.',
         action: {
           type: 'click',
           locator: { by: 'role', role: 'button', name: 'Apply promo' },
@@ -263,6 +271,8 @@ export function buildWebDemoLivePlan(baseUrl = DEMO_BASE_URL): WalkthroughPlan {
         title: 'Place Order & Stream WebSocket Fulfillment',
         headline:
           'Submits Place Order to create the order (201 Created) and stream confirmed -> payment_captured -> dispatched updates over /ws.',
+        narration:
+          'Finally, let us place the order. The server confirms it immediately and streams payment capture and dispatch updates over the live socket.',
         action: {
           type: 'click',
           locator: { by: 'role', role: 'button', name: 'Place Order' },
@@ -336,6 +346,8 @@ export function buildWebDemoCodePlan(): CodeWalkthroughPlan {
         tag: 'context',
         summary:
           'Validates the work email, creates an in-memory session record, and issues a SameSite=Lax HttpOnly cookie.',
+        narration:
+          'First in the code review is sign-in. The server checks that the email is valid, generates a random session ID, and returns it as an HTTP-only cookie.',
         observations:
           'In production, replace the in-memory sessions Map with a persistent store and include the Secure cookie attribute over HTTPS.',
         linkedStepId: 'sign-in-account',
@@ -385,6 +397,8 @@ export function buildWebDemoCodePlan(): CodeWalkthroughPlan {
         tag: 'key-change',
         summary:
           'Normalizes promo codes server-side before returning a 20% discount or 400 error, paired with accessible label and status banner markup in the checkout UI.',
+        narration:
+          'Next is promo validation. We normalize the entered code to uppercase on the server so lowercase codes still work, and pair the field with an accessible status banner.',
         observations:
           'Normalizing with trim().toUpperCase() avoids false 400 rejections for lowercase input like "save20" while preserving the raw string in error messages.',
         linkedStepId: 'apply-promo-code',
@@ -458,6 +472,8 @@ export function buildWebDemoCodePlan(): CodeWalkthroughPlan {
         tag: 'key-change',
         summary:
           'Computes subtotal, discount, and total cents strictly on the server, persists the order (201 Created), and streams payment_captured and dispatched updates over /ws.',
+        narration:
+          'Last is order creation. All pricing math runs in cents on the server so totals cannot be tampered with, and two async stages broadcast live fulfillment updates.',
         observations:
           'Keeping pricing math server-side prevents client-side tampering; scheduled timers are tracked in pendingTimers for clean server shutdown.',
         linkedStepId: 'place-order-and-stream',

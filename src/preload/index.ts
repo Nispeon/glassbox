@@ -2,6 +2,12 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type { BrowserNavigationState } from '../core/navigation-gestures.js';
 import type { ChatMessage, WalkthroughSessionState } from '../core/types.js';
 import type {
+  VoiceLocale,
+  VoiceSynthesisRequest,
+  VoiceTranscriptionRequest,
+  VoiceUpdateConfigInput,
+} from '../core/voice.js';
+import type {
   BrowserViewportBounds,
   CodeWalkthroughExportFormat,
   GlassboxApi,
@@ -81,6 +87,20 @@ const api: GlassboxApi = {
   browserGoForward: () => ipcRenderer.invoke('glassbox:browser-go-forward'),
 
   browserReload: () => ipcRenderer.invoke('glassbox:browser-reload'),
+
+  getVoiceStatus: () => ipcRenderer.invoke('glassbox:voice:status'),
+
+  updateVoiceConfig: (patch: VoiceUpdateConfigInput) =>
+    ipcRenderer.invoke('glassbox:voice:update-config', patch),
+
+  synthesizeSpeech: (req: VoiceSynthesisRequest) =>
+    ipcRenderer.invoke('glassbox:voice:synthesize', req),
+
+  transcribeSpeech: (req: VoiceTranscriptionRequest) =>
+    ipcRenderer.invoke('glassbox:voice:transcribe', req),
+
+  installLocalVoice: (locale: VoiceLocale) =>
+    ipcRenderer.invoke('glassbox:voice:install-local', locale),
 };
 
 contextBridge.exposeInMainWorld('glassbox', api);
