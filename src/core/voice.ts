@@ -666,6 +666,7 @@ export function createVoiceController(options: VoiceControllerOptions = {}): Voi
 
         updateSnapshot({
           state: 'error',
+          autoPlayActive: false,
           currentText: null,
           error: formatVoiceError(err),
         });
@@ -684,14 +685,12 @@ export function createVoiceController(options: VoiceControllerOptions = {}): Voi
 
       if (disposed) return;
 
-      if (!hasNext) {
-        if (snapshot.autoPlayActive) {
-          updateSnapshot({ autoPlayActive: false });
-        }
+      if (!completed || !snapshot.autoPlayActive) {
         return;
       }
 
-      if (!completed || !snapshot.autoPlayActive) {
+      if (!hasNext) {
+        updateSnapshot({ autoPlayActive: false });
         return;
       }
 
@@ -864,7 +863,7 @@ export function createVoiceController(options: VoiceControllerOptions = {}): Voi
 
     setMuted(muted) {
       if (disposed) return;
-      if (muted && activeKind === 'tts') {
+      if (muted && activeKind !== 'stt' && (activeKind === 'tts' || snapshot.autoPlayActive)) {
         cancelActiveOperation();
         updateSnapshot({
           muted: true,

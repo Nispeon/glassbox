@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -29,6 +30,8 @@ export interface CuratedPiperVoice {
   locale: VoiceLocale;
   onnxUrl: string;
   configUrl: string;
+  onnxSha256?: string;
+  configSha256?: string;
 }
 
 export const CURATED_PIPER_VOICES: Record<VoiceLocale, CuratedPiperVoice> = {
@@ -248,10 +251,11 @@ async function readHttpErrorMessage(response: Response): Promise<string> {
   }
 }
 
-async function downloadToFile(
+export async function downloadToFile(
   fetchImpl: typeof fetch,
   url: string,
   destPath: string,
+  options?: { sha256?: string },
 ): Promise<void> {
   const response = await fetchImpl(url);
   if (!response.ok) {
@@ -266,6 +270,15 @@ async function downloadToFile(
   const tmpPath = `${destPath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
   try {
     fs.writeFileSync(tmpPath, buffer);
+    if (options?.sha256 !== undefined) {
+      const expectedSha256 = options.sha256.trim().toLowerCase();
+      const actualSha256 = crypto.createHash('sha256').update(buffer).digest('hex');
+      if (actualSha256 !== expectedSha256) {
+        throw new Error(
+          `Integrity check failed for ${url}: expected SHA-256 ${expectedSha256}, got ${actualSha256}`,
+        );
+      }
+    }
     fs.renameSync(tmpPath, destPath);
   } catch (err) {
     try {
@@ -313,8 +326,13 @@ function runSpawn(
       }
     });
 
-    if (stdinText !== undefined && child.stdin) {
-      child.stdin.write(stdinText);
+    if (child.stdin) {
+      child.stdin.on('error', () => {
+        // Ignore EPIPE / premature child exit on stdin.
+      });
+      if (stdinText !== undefined) {
+        child.stdin.write(stdinText);
+      }
       child.stdin.end();
     }
   });
@@ -384,7 +402,10 @@ export function createVoiceService(options: VoiceServiceOptions): VoiceService {
   function getInstalledLocales(): VoiceLocale[] {
     return VOICE_LOCALES.filter((locale) => {
       const model = CURATED_PIPER_VOICES[locale];
-      return isRegularFile(path.join(modelsDir, `${model.id}.onnx`));
+      return (
+        isRegularFile(path.join(modelsDir, `${model.id}.onnx`)) &&
+        isRegularFile(path.join(modelsDir, `${model.id}.onnx.json`))
+      );
     });
   }
 
@@ -548,8 +569,18 @@ export function createVoiceService(options: VoiceServiceOptions): VoiceService {
     const onnxDest = path.join(modelsDir, `${model.id}.onnx`);
     const configDest = path.join(modelsDir, `${model.id}.onnx.json`);
 
-    await downloadToFile(fetchImpl, model.onnxUrl, onnxDest);
-    await downloadToFile(fetchImpl, model.configUrl, configDest);
+    await downloadToFile(
+      fetchImpl,
+      model.onnxUrl,
+      onnxDest,
+      model.onnxSha256 ? { sha256: model.onnxSha256 } : undefined,
+    );
+    await downloadToFile(
+      fetchImpl,
+      model.configUrl,
+      configDest,
+      model.configSha256 ? { sha256: model.configSha256 } : undefined,
+    );
     await ensurePiperBinaryInstalled();
 
     return getStatus();
@@ -583,6 +614,7 @@ export function createVoiceService(options: VoiceServiceOptions): VoiceService {
     const response = await fetchImpl(`${endpointUrl}/audio/speech`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      redirect: 'error',
       body: JSON.stringify({
         model: config.localTtsModel || 'kokoro',
         input: req.text,
@@ -765,6 +797,7 @@ export function createVoiceService(options: VoiceServiceOptions): VoiceService {
 
     if (provider === 'local-neural') {
       if (config.localEndpointUrl.trim().length > 0) {
+        validateLoopbackEndpointUrl(config.localEndpointUrl);
         return synthesizeWithLocalEndpoint(config, req, rate);
       }
       return synthesizeWithPiper(config, req, rate);
@@ -779,6 +812,7 @@ export function createVoiceService(options: VoiceServiceOptions): VoiceService {
     req: VoiceTranscriptionRequest,
     audioBytes: Uint8Array,
     headers?: Record<string, string>,
+    redirect?: RequestRedirect,
   ): Promise<string> {
     const ext = extensionFromMimeType(req.mimeType);
     const form = new FormData();
@@ -791,6 +825,7 @@ export function createVoiceService(options: VoiceServiceOptions): VoiceService {
     const response = await fetchImpl(url, {
       method: 'POST',
       ...(headers ? { headers } : {}),
+      ...(redirect ? { redirect } : {}),
       body: form,
     });
 
@@ -861,6 +896,8 @@ export function createVoiceService(options: VoiceServiceOptions): VoiceService {
           config.localSttModel || 'whisper-1',
           req,
           audioBytes,
+          undefined,
+          'error',
         );
         return { text, provider: 'local-neural' };
       }

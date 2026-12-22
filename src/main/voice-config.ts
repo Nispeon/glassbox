@@ -96,9 +96,10 @@ export function createVoiceConfigStore(options: VoiceConfigStoreOptions = {}): V
   function save(config: VoiceConfig): void {
     const validated = VoiceConfigSchema.parse(config);
     const dirPath = path.dirname(configPath);
+    const dirExisted = fs.existsSync(dirPath);
 
     fs.mkdirSync(dirPath, { recursive: true, mode: 0o700 });
-    if (process.platform !== 'win32') {
+    if (!dirExisted && process.platform !== 'win32') {
       fs.chmodSync(dirPath, 0o700);
     }
 

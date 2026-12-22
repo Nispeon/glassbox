@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,6 +10,7 @@ import { createVoiceConfigStore } from '../../src/main/voice-config.js';
 import {
   createVoiceService,
   CURATED_PIPER_VOICES,
+  downloadToFile,
   type SpawnImpl,
 } from '../../src/main/voice-providers.js';
 
@@ -176,6 +178,24 @@ describe('voice-config store', () => {
       /http: and https:/i,
     );
     expect(() => store.update({ localEndpointUrl: 'not a url' })).toThrow(/invalid local endpoint/i);
+  });
+
+  it('preserves original permissions of a pre-existing parent directory when saving voice.json', () => {
+    const dir = makeTempDir();
+    const existingDir = path.join(dir, 'pre-existing');
+    fs.mkdirSync(existingDir, { mode: 0o755 });
+    if (process.platform !== 'win32') {
+      fs.chmodSync(existingDir, 0o755);
+    }
+
+    const configPath = path.join(existingDir, 'voice.json');
+    const store = createVoiceConfigStore({ configPath });
+    store.update({ enabled: true });
+
+    if (process.platform !== 'win32') {
+      expect(fs.statSync(existingDir).mode & 0o777).toBe(0o755);
+      expect(fs.statSync(configPath).mode & 0o777).toBe(0o600);
+    }
   });
 });
 
@@ -444,6 +464,7 @@ describe('voice-providers service', () => {
     fs.mkdirSync(modelsDir, { recursive: true });
     const enModelPath = path.join(modelsDir, `${CURATED_PIPER_VOICES.en.id}.onnx`);
     fs.writeFileSync(enModelPath, 'fake-onnx-bytes');
+    fs.writeFileSync(`${enModelPath}.json`, '{}');
 
     const fakeWav = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x01, 0x02]);
     let observedTempWavDir = '';
@@ -701,5 +722,215 @@ describe('voice-providers service', () => {
     expect(fs.readFileSync(outsideSentinel, 'utf8')).toBe('important user file');
     expect(fs.existsSync(configStore.configPath)).toBe(true);
     expect(configStore.load().enabled).toBe(true);
+  });
+
+  it('requires both .onnx and .onnx.json to mark a Piper voice as installed', () => {
+    const { configStore, cacheDir } = setupTestEnv();
+    const modelsDir = path.join(cacheDir, 'models');
+    fs.mkdirSync(modelsDir, { recursive: true });
+
+    // Only .onnx without .onnx.json -> NOT installed
+    fs.writeFileSync(path.join(modelsDir, `${CURATED_PIPER_VOICES.en.id}.onnx`), 'onnx-only');
+
+    const service = createVoiceService({
+      configStore,
+      cacheDir,
+      whichImpl: (cmd) => (cmd === 'piper' ? '/usr/bin/piper' : null),
+    });
+
+    const partialStatus = service.getStatus();
+    expect(partialStatus.providers['local-neural']).toMatchObject({
+      available: false,
+      installedLocales: [],
+      hasCachedLocalFiles: true,
+    });
+    expect(
+      partialStatus.voices.find((v) => v.id === CURATED_PIPER_VOICES.en.id)?.installed,
+    ).toBe(false);
+
+    // Adding matching .onnx.json marks the voice as installed
+    fs.writeFileSync(path.join(modelsDir, `${CURATED_PIPER_VOICES.en.id}.onnx.json`), '{}');
+    const fullStatus = service.getStatus();
+    expect(fullStatus.providers['local-neural']).toMatchObject({
+      available: true,
+      installedLocales: ['en'],
+    });
+    expect(fullStatus.voices.find((v) => v.id === CURATED_PIPER_VOICES.en.id)?.installed).toBe(
+      true,
+    );
+  });
+
+  it('attaches stdin error handler to survive EPIPE and always calls stdin.end() even when stdinText is omitted', async () => {
+    const { configStore, cacheDir } = setupTestEnv();
+    const modelsDir = path.join(cacheDir, 'models');
+    fs.mkdirSync(modelsDir, { recursive: true });
+    fs.writeFileSync(path.join(modelsDir, `${CURATED_PIPER_VOICES.en.id}.onnx`), 'onnx');
+    fs.writeFileSync(path.join(modelsDir, `${CURATED_PIPER_VOICES.en.id}.onnx.json`), '{}');
+
+    const stdinEndCounts: Array<{ command: string; ended: boolean }> = [];
+
+    const spawnImpl = ((command: string, args: readonly string[] = []) => {
+      const child = new EventEmitter() as EventEmitter & {
+        stdin: PassThrough;
+        stdout: PassThrough;
+        stderr: PassThrough;
+      };
+      child.stdin = new PassThrough();
+      child.stdout = new PassThrough();
+      child.stderr = new PassThrough();
+
+      let ended = false;
+      const origEnd = child.stdin.end.bind(child.stdin);
+      child.stdin.end = ((...endArgs: unknown[]) => {
+        ended = true;
+        stdinEndCounts.push({ command, ended: true });
+        return origEnd(...(endArgs as []));
+      }) as typeof child.stdin.end;
+
+      if (command === '/usr/local/bin/piper') {
+        // Simulate child exiting immediately and emitting EPIPE on stdin write.
+        queueMicrotask(() => {
+          const epipe = Object.assign(new Error('write EPIPE'), { code: 'EPIPE' });
+          child.stdin.emit('error', epipe);
+          child.stderr.write('piper exited early');
+          child.stdout.end();
+          child.stderr.end();
+          child.emit('close', 1);
+        });
+      } else if (command === '/usr/local/bin/whisper') {
+        const outDir = args[args.indexOf('--output_dir') + 1]!;
+        child.stdin.on('finish', () => {
+          expect(ended).toBe(true);
+          fs.writeFileSync(path.join(outDir, 'input.txt'), 'ok from whisper');
+          child.stdout.end();
+          child.stderr.end();
+          child.emit('close', 0);
+        });
+      }
+
+      return child;
+    }) as unknown as SpawnImpl;
+
+    const service = createVoiceService({
+      configStore,
+      cacheDir,
+      spawnImpl,
+      whichImpl: (cmd) => {
+        if (cmd === 'piper') return '/usr/local/bin/piper';
+        if (cmd === 'whisper') return '/usr/local/bin/whisper';
+        return null;
+      },
+    });
+
+    // EPIPE on child.stdin must be handled without throwing an uncaught stream error
+    await expect(
+      service.synthesizeSpeech({ text: 'Trigger epipe', locale: 'en' }),
+    ).rejects.toThrow(/piper failed \(piper exited early\)/);
+
+    // Whisper omits stdinText, yet child.stdin.end() must still be called
+    const stt = await service.transcribeSpeech({
+      audioBase64: bytesToBase64(new Uint8Array([1, 2, 3, 4])),
+      mimeType: 'audio/wav',
+      locale: 'en',
+    });
+    expect(stt.text).toBe('ok from whisper');
+    expect(stdinEndCounts).toEqual([
+      { command: '/usr/local/bin/piper', ended: true },
+      { command: '/usr/local/bin/whisper', ended: true },
+    ]);
+  });
+
+  it('hardens localEndpointUrl against SSRF redirects and tampered voice.json on disk', async () => {
+    const { configStore, cacheDir } = setupTestEnv();
+    configStore.update({
+      provider: 'local-neural',
+      localEndpointUrl: 'http://127.0.0.1:8880/v1',
+    });
+
+    const seenInits: Array<{ url: string; redirect?: RequestRedirect }> = [];
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      seenInits.push({ url, ...(init?.redirect ? { redirect: init.redirect } : {}) });
+      if (url.endsWith('/audio/speech')) {
+        return new Response(new Uint8Array([1, 2, 3]), {
+          status: 200,
+          headers: { 'Content-Type': 'audio/mpeg' },
+        });
+      }
+      return new Response(JSON.stringify({ text: 'ok' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    };
+
+    const service = createVoiceService({
+      configStore,
+      cacheDir,
+      fetchImpl,
+      whichImpl: () => null,
+    });
+
+    await service.synthesizeSpeech({ text: 'Hello', locale: 'en' });
+    await service.transcribeSpeech({
+      audioBase64: bytesToBase64(new Uint8Array([1, 2])),
+      mimeType: 'audio/wav',
+      locale: 'en',
+    });
+
+    expect(seenInits).toEqual([
+      { url: 'http://127.0.0.1:8880/v1/audio/speech', redirect: 'error' },
+      { url: 'http://127.0.0.1:8880/v1/audio/transcriptions', redirect: 'error' },
+    ]);
+
+    // Simulate manual tampering of voice.json on disk bypassing configStore.update()
+    const tampered = {
+      ...configStore.load(),
+      localEndpointUrl: 'http://169.254.169.254/latest',
+    };
+    fs.writeFileSync(configStore.configPath, JSON.stringify(tampered), 'utf8');
+
+    const fetchSpy = vi.fn(fetchImpl);
+    const tamperedService = createVoiceService({
+      configStore,
+      cacheDir,
+      fetchImpl: fetchSpy,
+      whichImpl: () => null,
+    });
+
+    await expect(
+      tamperedService.synthesizeSpeech({ text: 'Hello', locale: 'en' }),
+    ).rejects.toThrow(/loopback/i);
+    await expect(
+      tamperedService.transcribeSpeech({
+        audioBase64: bytesToBase64(new Uint8Array([1, 2])),
+        mimeType: 'audio/wav',
+        locale: 'en',
+      }),
+    ).rejects.toThrow(/loopback/i);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('verifies optional sha256 integrity in downloadToFile before atomic rename', async () => {
+    const { dir } = setupTestEnv();
+    const payload = new Uint8Array([10, 20, 30, 40, 50]);
+    const validSha256 = crypto.createHash('sha256').update(payload).digest('hex');
+
+    const fetchImpl: typeof fetch = async () =>
+      new Response(payload, { status: 200 });
+
+    const validDest = path.join(dir, 'downloads', 'good.bin');
+    await downloadToFile(fetchImpl, 'https://example.test/good.bin', validDest, {
+      sha256: validSha256.toUpperCase(),
+    });
+    expect(new Uint8Array(fs.readFileSync(validDest))).toEqual(payload);
+
+    const badDest = path.join(dir, 'downloads', 'bad.bin');
+    await expect(
+      downloadToFile(fetchImpl, 'https://example.test/bad.bin', badDest, {
+        sha256: '0'.repeat(64),
+      }),
+    ).rejects.toThrow(/integrity check failed/i);
+    expect(fs.existsSync(badDest)).toBe(false);
+    expect(fs.readdirSync(path.join(dir, 'downloads'))).toEqual(['good.bin']);
   });
 });

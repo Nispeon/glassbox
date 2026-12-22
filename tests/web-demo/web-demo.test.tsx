@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { App } from '../../src/renderer/App.js';
 import { createWebDemoApi } from '../../src/web-demo/create-web-demo-api.js';
 import { WebDemoApp } from '../../src/web-demo/WebDemoApp.js';
@@ -15,6 +15,11 @@ const FAST_DEMO_OPTIONS = {
 };
 
 describe('GitHub Pages Web Demo', () => {
+  beforeEach(() => {
+    window.localStorage?.clear?.();
+    localStorage?.clear?.();
+  });
+
   it('boots a paired 5-step Live + 3-stop Code session, runs Step 1 with spotlights and captures HTTP/WS traffic', async () => {
     const user = userEvent.setup();
     render(<WebDemoApp demoOptions={FAST_DEMO_OPTIONS} autoStartTour={false} />);

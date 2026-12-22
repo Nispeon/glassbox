@@ -537,13 +537,77 @@ describe('createVoiceController state machine', () => {
       error: null,
     });
 
-    // Non-abort TTS failure sets error state
+    // Non-abort TTS failure sets error state and clears autoPlayActive so toggleAutoPlay restarts cleanly
+    controller.startAutoPlay();
     const badSpeak = controller.speak('Boom', 'en');
     tts.requests[1]!.reject(new Error('Synthesizer crashed'));
     expect(await badSpeak).toBe(false);
     expect(controller.getSnapshot()).toMatchObject({
       state: 'error',
+      autoPlayActive: false,
       error: 'Synthesizer crashed',
     });
+    expect(controller.toggleAutoPlay()).toBe(true);
+    expect(controller.getSnapshot()).toMatchObject({
+      state: 'idle',
+      autoPlayActive: true,
+      error: null,
+    });
+    controller.pauseAutoPlay();
+  });
+
+  it('does not let an aborted last-step narration clear autoPlayActive and cancels inter-step beat on mute without aborting STT', async () => {
+    const tts = createControllableTts();
+    const stt = createControllableStt();
+    const fakeClock = createFakeClock();
+    const onAdvance = vi.fn();
+
+    const controller = createVoiceController({
+      tts: tts.provider,
+      stt: stt.provider,
+      clock: fakeClock.clock,
+      autoPlayBeatMs: 600,
+      onAdvance,
+    });
+
+    // Overlapping narration: aborted hasNext: false must return before touching autoPlayActive
+    controller.startAutoPlay();
+    const abortedLast = controller.narrateAndMaybeAdvance('Old last step', 'en', {
+      hasNext: false,
+    });
+    const nextStep = controller.narrateAndMaybeAdvance('New step 1', 'en', {
+      hasNext: true,
+    });
+    await abortedLast;
+    expect(controller.getSnapshot().autoPlayActive).toBe(true);
+
+    // Resolve New step 1 -> enters 600ms inter-step beat; muting cancels the beat & autoAdvance
+    tts.requests[1]!.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(fakeClock.pendingCount()).toBe(1);
+
+    controller.setMuted(true);
+    await nextStep;
+    expect(fakeClock.pendingCount()).toBe(0);
+    expect(onAdvance).not.toHaveBeenCalled();
+    expect(controller.getSnapshot()).toMatchObject({
+      muted: true,
+      autoPlayActive: false,
+      state: 'idle',
+    });
+
+    // Muting during active STT must NOT cancel push-to-talk
+    controller.setMuted(false);
+    const pttPromise = controller.startPushToTalk('en');
+    expect(controller.getSnapshot().state).toBe('listening');
+    controller.setMuted(true);
+    expect(stt.current?.signal.aborted).toBe(false);
+    expect(controller.getSnapshot()).toMatchObject({
+      muted: true,
+      state: 'listening',
+    });
+    stt.current!.resolve('still listening');
+    expect(await pttPromise).toBe('still listening');
   });
 });

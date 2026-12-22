@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WalkthroughPlan, WalkthroughSessionState } from '../../src/core/types.js';
 import type {
   VoiceClock,
@@ -534,6 +534,12 @@ function createFakeApi(
 }
 
 describe('Glassbox Voice UI & Browser Adapters', () => {
+  beforeEach(() => {
+    window.localStorage?.clear?.();
+    localStorage?.clear?.();
+    document.documentElement.lang = 'en';
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
   });
