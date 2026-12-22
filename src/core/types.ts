@@ -89,6 +89,7 @@ export interface WalkthroughStepSpec {
   id: string;
   title: string;
   headline: string;
+  narration?: string;
   action: StepAction;
   spotlightLabel?: string;
   highlights?: StepHighlightSpec[];
@@ -154,6 +155,7 @@ export interface ChatMessage {
   id: string;
   sender: 'user' | 'agent' | 'system';
   text: string;
+  narration?: string;
   stepIndex?: number;
   timestamp: number;
 }
@@ -228,6 +230,7 @@ export interface CodeWalkthroughStopSpec {
   title: string;
   tag?: CodeWalkthroughTag;
   summary: string;
+  narration?: string;
   observations?: string;
   linkedStepId?: string;
   activePath?: DiagramActivePath;
@@ -260,6 +263,7 @@ export interface ResolvedCodeStop {
   title: string;
   tag: CodeWalkthroughTag;
   summary: string;
+  narration?: string;
   observations?: string;
   linkedStepId?: string;
   activePath?: DiagramActivePath;

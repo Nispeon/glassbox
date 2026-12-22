@@ -4,6 +4,7 @@ import type {
   CodeWalkthroughTag,
   DiffFileStatus,
 } from '../../core/types.js';
+import type { VoiceProviderId } from '../../core/voice.js';
 
 export type Locale = 'en' | 'fr' | 'es';
 
@@ -236,5 +237,85 @@ export interface TranslationCatalog {
     ribbonText: string;
     guidedTourButton: string;
     githubLink: string;
+  };
+  voice: {
+    optInButton: string;
+    optInAriaLabel: string;
+    optInTitle: string;
+    masterToggleLabel: string;
+    masterToggleSubtitle: string;
+    enableToTestHint: string;
+    uninstallLocalButton: string;
+    uninstallingLocalButton: string;
+    uninstallLocalDescription: string;
+    controlsAriaLabel: string;
+    autoPlayStartButton: string;
+    autoPlayPauseButton: string;
+    autoPlayStartTitle: string;
+    autoPlayPauseTitle: string;
+    speakButton: string;
+    stopSpeakingButton: string;
+    speakTitle: string;
+    stopSpeakingTitle: string;
+    mutedBadgeTitle: string;
+    talkButton: string;
+    listeningButton: string;
+    transcribingButton: string;
+    waitingAgentButton: string;
+    talkTitle: string;
+    stopListeningTitle: string;
+    settingsButton: string;
+    settingsTitle: string;
+    errorSettingsButton: string;
+    dismissErrorAriaLabel: string;
+    settingsDialogAriaLabel: string;
+    settingsTitleHeading: string;
+    closeSettingsAriaLabel: string;
+    providerSectionLabel: string;
+    providers: Record<
+      VoiceProviderId,
+      {
+        title: string;
+        description: string;
+      }
+    >;
+    statusReady: string;
+    statusSetupRequired: string;
+    statusDesktopOnly: string;
+    localSectionHeading: string;
+    piperStatusLabel: string;
+    whisperStatusLabel: string;
+    statusInstalled: string;
+    statusNotInstalled: string;
+    piperVoicesLabel: string;
+    installVoiceButton: (localeCode: string) => string;
+    installingVoiceButton: (localeCode: string) => string;
+    localEndpointLabel: string;
+    localEndpointPlaceholder: string;
+    localTtsModelLabel: string;
+    localTtsModelPlaceholder: string;
+    localSttModelLabel: string;
+    localSttModelPlaceholder: string;
+    saveLocalEndpointButton: string;
+    cloudSectionHeading: string;
+    cloudVendorLabel: string;
+    openAiVendorLabel: string;
+    elevenLabsVendorLabel: string;
+    openAiKeyLabel: string;
+    elevenLabsKeyLabel: string;
+    apiKeyPlaceholder: string;
+    keySavedBadge: string;
+    saveKeyButton: string;
+    clearKeyButton: string;
+    keysStorageNote: string;
+    voiceSelectLabel: string;
+    voiceAutoOption: string;
+    rateLabel: string;
+    readRepliesAloudLabel: string;
+    muteOutputLabel: string;
+    testVoiceButton: string;
+    testingVoiceButton: string;
+    testSampleSentence: string;
+    closeButton: string;
   };
 }
