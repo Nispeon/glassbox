@@ -17,6 +17,7 @@ import {
   mapKeyInputToNavAction,
   type BrowserNavAction,
   type BrowserNavigationState,
+  type CodeFileLinesRequest,
   type WalkthroughEngine,
 } from '../core/index.js';
 import type {
@@ -24,7 +25,7 @@ import type {
   CodeWalkthroughExportFormat,
 } from '../renderer/ipc-types.js';
 import { createElectronCdpAdapter } from './electron-cdp-adapter.js';
-import { createLocalGitDiffProvider } from './git-diff-reader.js';
+import { createLocalGitDiffProvider, readSessionGitFileLines } from './git-diff-reader.js';
 import { fetchLinkPreview } from './link-preview.js';
 import { isTrustedLocalHost } from './trusted-hosts.js';
 
@@ -275,6 +276,7 @@ const IPC_HANDLE_CHANNELS = [
   'glassbox:select-code-stop',
   'glassbox:toggle-code-stop-reviewed',
   'glassbox:export-code-walkthrough',
+  'glassbox:code:read-file-lines',
   'glassbox:post-user-message',
   'glassbox:send-step-error',
   'glassbox:clear-step-error',
@@ -368,6 +370,9 @@ function registerIpcHandlers(
 
       return { filename, content };
     },
+  );
+  ipcMain.handle('glassbox:code:read-file-lines', (_e, req: CodeFileLinesRequest) =>
+    readSessionGitFileLines(engine, req),
   );
   ipcMain.handle('glassbox:post-user-message', (_e, sessionId: string, text: string) =>
     engine.postUserMessage(sessionId, text),

@@ -12,6 +12,18 @@ export {
   type ResolvedCodeWalkthroughDiff,
 } from './git-diff.js';
 export {
+  computeContextGaps,
+  computeExpandRequestRange,
+  computeHunkBounds,
+  DEFAULT_EXPAND_CHUNK_LINES,
+  MAX_EXPAND_ALL_LINES,
+  mergeExpandedContextLines,
+  sliceTextLines,
+  type ComputeContextGapsOptions,
+  type HunkBounds,
+  type MergeExpandedContextParams,
+} from './diff-context.js';
+export {
   createWalkthroughEngine,
   type AwaitUserEventOptions,
   type GitDiffProvider,

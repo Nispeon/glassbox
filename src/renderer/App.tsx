@@ -7,6 +7,7 @@ import {
 import type { ChatMessage, WalkthroughSessionState } from '../core/types.js';
 import { ChatPanel } from './components/ChatPanel.js';
 import { CodeWalkthroughView } from './components/CodeWalkthroughView.js';
+import type { ExpandContextRequest } from './components/DiffHunkCard.js';
 import { getGuidedTourSteps } from './components/demo-tour-steps.js';
 import { GlassboxLogo } from './components/GlassboxLogo.js';
 import { GuidedTourOverlay } from './components/GuidedTourOverlay.js';
@@ -694,6 +695,15 @@ function AppInner({
               .postUserMessage(session.sessionId, text)
               .then((msg) => setSession((prev) => appendChatMessage(prev, msg)));
           }}
+          {...(resolvedApi?.readCodeFileLines
+            ? {
+                onExpandContext: (req: ExpandContextRequest) =>
+                  resolvedApi.readCodeFileLines!({
+                    sessionId: session.sessionId,
+                    ...req,
+                  }),
+              }
+            : {})}
           onLinkClick={handleChatLinkClick}
           onJumpToLiveStep={(stepId) => {
             if (isTourOpen) {

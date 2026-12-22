@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type {
+  CodeFileLinesRequest,
   CodeWalkthroughState,
   WalkthroughPlan,
   WalkthroughSessionState,
@@ -292,15 +293,29 @@ function createStatefulFakeApi(initialSession: WalkthroughSessionState) {
     setBrowserBounds: vi.fn(async () => undefined),
   };
 
-  return { api };
+  return {
+    api,
+    emitUpdate(next: WalkthroughSessionState) {
+      state = structuredClone(next);
+      updateListener?.(structuredClone(next));
+    },
+  };
 }
 
-function getDiffCodeLine(expectedText: string): HTMLElement {
-  return screen.getByText(
+function getDiffCodeLines(expectedText: string): HTMLElement[] {
+  return screen.getAllByText(
     (_, element) =>
       Boolean(element?.classList.contains('gb-diff-code-text')) &&
       element?.textContent?.trim() === expectedText.trim(),
   );
+}
+
+function getDiffCodeLine(expectedText: string): HTMLElement {
+  const matches = getDiffCodeLines(expectedText);
+  if (matches.length !== 1) {
+    throw new Error(`Expected 1 diff code line for "${expectedText}", found ${matches.length}`);
+  }
+  return matches[0]!;
 }
 
 describe('Code Walkthrough full-window UI', () => {
@@ -578,5 +593,155 @@ describe('Code Walkthrough full-window UI', () => {
     await user.click(screen.getByRole('button', { name: /jump to live step/i }));
     expect(api.selectSnapshot).toHaveBeenCalledWith('paired-sess-1', 1);
     expect(await screen.findByText(/viewing step 2 snapshot/i)).toBeInTheDocument();
+  });
+
+  it('expands top, between, and bottom context in Split and Unified views, merges adjacent hunks, selects expanded lines, collapses, and handles errors', async () => {
+    const user = userEvent.setup();
+    const totalFileLines = 45;
+    const fullLines = Array.from({ length: totalFileLines }, (_, i) => `const line${i + 1} = ${i + 1};`);
+
+    const baseSession = makeStandaloneCodeSession();
+    baseSession.codeWalkthrough!.plan.repoPath = '/tmp/mock-repo';
+    baseSession.codeWalkthrough!.stops[0]!.hunks = [
+      {
+        file: 'src/auth.ts',
+        status: 'modified',
+        source: 'git-diff',
+        hunks: [
+          {
+            header: '@@ -10,2 +10,3 @@ export function first() {',
+            oldStart: 10,
+            oldLines: 2,
+            newStart: 10,
+            newLines: 3,
+            lines: [
+              { type: 'context', content: fullLines[9]!, oldLine: 10, newLine: 10 },
+              { type: 'add', content: 'const added11 = true;', newLine: 11 },
+              { type: 'context', content: fullLines[11]!, oldLine: 11, newLine: 12 },
+            ],
+          },
+          {
+            header: '@@ -38,2 +39,2 @@ export function second() {',
+            oldStart: 38,
+            oldLines: 2,
+            newStart: 39,
+            newLines: 2,
+            lines: [
+              { type: 'context', content: fullLines[38]!, oldLine: 38, newLine: 39 },
+              { type: 'context', content: fullLines[39]!, oldLine: 39, newLine: 40 },
+            ],
+          },
+        ],
+      },
+    ];
+
+    const { api, emitUpdate } = createStatefulFakeApi(baseSession);
+    const readSpy = vi.fn(async (req: CodeFileLinesRequest) => {
+      const clampedEnd = Math.min(req.endLine, totalFileLines);
+      return {
+        lines: fullLines.slice(req.startLine - 1, clampedEnd),
+        startLine: req.startLine,
+        endLine: clampedEnd,
+        totalLines: totalFileLines,
+      };
+    });
+    api.readCodeFileLines = readSpy;
+
+    render(<App api={api} />);
+
+    await screen.findByRole('heading', { name: 'Reject missing or guest tokens' });
+
+    // Top gap has 9 hidden lines (<= 20) -> single "Expand 9 lines" button
+    expect(screen.getByRole('button', { name: /↑ Expand 9 lines/i })).toBeInTheDocument();
+    // Between gap has 26 hidden lines (13..38) -> Expand down 20, Expand up 20, Expand all (26 lines)
+    // Bottom gap also shows Expand down 20 initially (totalLines is unknown)
+    expect(screen.getAllByRole('button', { name: /↓ Expand down 20/i })).toHaveLength(2);
+    expect(screen.getByRole('button', { name: /↑ Expand up 20/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /↕ Expand all \(26 lines\)/i })).toBeInTheDocument();
+
+    // 1. Expand top 9 lines in Split mode -> IPC receives sessionId only (never repoPath/baseRef/headRef)
+    await user.click(screen.getByRole('button', { name: /↑ Expand 9 lines/i }));
+    await waitFor(() => {
+      const topLines = getDiffCodeLines('const line1 = 1;');
+      expect(topLines).toHaveLength(2);
+      expect(topLines[0]!.querySelector('.gb-syn-keyword')?.textContent).toBe('const');
+    });
+    expect(readSpy).toHaveBeenCalledWith({
+      sessionId: 'cw-sess-1',
+      file: 'src/auth.ts',
+      side: 'new',
+      startLine: 1,
+      endLine: 9,
+    });
+    expect(readSpy.mock.calls[0]?.[0]).not.toHaveProperty('repoPath');
+    expect(readSpy.mock.calls[0]?.[0]).not.toHaveProperty('baseRef');
+    expect(readSpy.mock.calls[0]?.[0]).not.toHaveProperty('headRef');
+
+    expect(screen.queryByRole('button', { name: /↑ Expand 9 lines/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /collapse context/i })).toBeInTheDocument();
+
+    // After top expand returned totalLines=45, bottom gap (41..45) knows hiddenCount=5 <= 20
+    // so it renders "↓ Expand 5 lines" instead of "↓ Expand down 20"
+    expect(screen.getByRole('button', { name: /↓ Expand 5 lines/i })).toBeInTheDocument();
+
+    // 2. Expand all between hunks -> merges the 2 hunks into 1 single table!
+    await user.click(screen.getByRole('button', { name: /↕ Expand all \(26 lines\)/i }));
+    await waitFor(() => {
+      expect(screen.getAllByRole('table', { name: /src\/auth\.ts/i })).toHaveLength(1);
+    });
+    expect(getDiffCodeLines('const line25 = 25;')).toHaveLength(2);
+
+    // 3. Select newly expanded context line 25 and ask agent
+    await user.click(screen.getByRole('button', { name: 'Select line 25' }));
+    const selectionBar = screen.getByRole('region', { name: /selected diff lines/i });
+    expect(within(selectionBar).getByText(/src\/auth\.ts:L25\b/)).toBeInTheDocument();
+    await user.click(within(selectionBar).getByRole('button', { name: /ask agent about l25/i }));
+    const chatInput = (await screen.findByLabelText('Message agent')) as HTMLTextAreaElement;
+    expect(chatInput.value).toBe('Regarding src/auth.ts:L25: ');
+
+    // 4. Expand bottom at EOF -> bottom expander disappears cleanly
+    await user.click(screen.getByRole('button', { name: /↓ Expand 5 lines/i }));
+    await waitFor(() => {
+      expect(getDiffCodeLines('const line45 = 45;')).toHaveLength(2);
+    });
+    expect(screen.queryByRole('button', { name: /↓ Expand 5 lines/i })).not.toBeInTheDocument();
+
+    // 5. Collapse context resets back to compact 2-hunk diff
+    await user.click(screen.getByRole('button', { name: /collapse context/i }));
+    await waitFor(() => {
+      expect(screen.getAllByRole('table', { name: /src\/auth\.ts/i })).toHaveLength(2);
+    });
+    expect(screen.queryByRole('button', { name: /collapse context/i })).not.toBeInTheDocument();
+
+    // 6. Switch to Unified mode and expand top lines there
+    await user.click(screen.getByRole('button', { name: /^unified$/i }));
+    await user.click(screen.getByRole('button', { name: /↑ Expand 9 lines/i }));
+    await waitFor(() => {
+      expect(getDiffCodeLine('const line1 = 1;')).toBeInTheDocument();
+    });
+
+    // 7. Refreshed diff with identical header & line count resets expandedHunks cleanly
+    const refreshedSession = structuredClone(baseSession);
+    refreshedSession.codeWalkthrough!.stops[0]!.hunks[0]!.hunks[0]!.lines[1] = {
+      type: 'add',
+      content: 'const refreshed11 = true;',
+      newLine: 11,
+    };
+    act(() => {
+      emitUpdate(refreshedSession);
+    });
+    await waitFor(() => {
+      expect(getDiffCodeLine('const refreshed11 = true;')).toBeInTheDocument();
+    });
+    expect(screen.queryByText('const line1 = 1;')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /collapse context/i })).not.toBeInTheDocument();
+
+    // 8. Error handling when readCodeFileLines rejects
+    readSpy.mockRejectedValueOnce(new Error('File missing on disk'));
+    await user.click(screen.getByRole('button', { name: /↕ Expand all \(26 lines\)/i }));
+    const alert = await screen.findByRole('alert');
+    expect(within(alert).getByText('File missing on disk')).toBeInTheDocument();
+    await user.click(within(alert).getByRole('button', { name: /dismiss context expansion error/i }));
+    expect(screen.queryByText('File missing on disk')).not.toBeInTheDocument();
   });
 });

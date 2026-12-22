@@ -1,6 +1,21 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  computeContextGaps,
+  computeExpandRequestRange,
+  DEFAULT_EXPAND_CHUNK_LINES,
+  MAX_EXPAND_ALL_LINES,
+  mergeExpandedContextLines,
+} from '../../core/diff-context.js';
 import { buildSideBySideRows } from '../../core/git-diff.js';
-import type { DiffFileStatus, DiffLine, ParsedDiffHunk, SideBySideRow } from '../../core/types.js';
+import type {
+  CodeFileLinesResult,
+  DiffContextGap,
+  DiffExpandDirection,
+  DiffFileStatus,
+  DiffLine,
+  ParsedDiffHunk,
+  SideBySideRow,
+} from '../../core/types.js';
 import { useI18n } from '../i18n/context.js';
 import {
   detectLanguageFromFile,
@@ -18,6 +33,14 @@ export interface DiffAskTarget {
   isLineSelection?: boolean;
 }
 
+export interface ExpandContextRequest {
+  file: string;
+  oldFile?: string;
+  side: 'new' | 'old';
+  startLine: number;
+  endLine: number;
+}
+
 export interface DiffHunkCardProps {
   file: string;
   oldFile?: string;
@@ -32,6 +55,7 @@ export interface DiffHunkCardProps {
   selectionActive?: boolean;
   onSelectionStart?: () => void;
   onAskAboutHunk?: (info: DiffAskTarget) => void;
+  onExpandContext?: (req: ExpandContextRequest) => Promise<CodeFileLinesResult>;
 }
 
 interface InternalSelection {
@@ -201,8 +225,17 @@ export function DiffHunkCard({
   selectionActive = true,
   onSelectionStart,
   onAskAboutHunk,
+  onExpandContext,
 }: DiffHunkCardProps) {
   const { t } = useI18n();
+  const [expandedHunks, setExpandedHunks] = useState<ParsedDiffHunk[]>(hunks);
+  const [totalLines, setTotalLines] = useState<number | undefined>(undefined);
+  const [reachedEof, setReachedEof] = useState(false);
+  const [loadingGapKey, setLoadingGapKey] = useState<string | null>(null);
+  const [expandError, setExpandError] = useState<string | null>(null);
+  const [hasExpanded, setHasExpanded] = useState(false);
+  const expandEpochRef = useRef(0);
+
   const [selection, setSelection] = useState<InternalSelection | null>(null);
   const dragRef = useRef<{
     hunkIdx: number;
@@ -216,14 +249,60 @@ export function DiffHunkCard({
   const displayFile = oldFile ? `${oldFile} → ${file}` : file;
   const language = useMemo(() => detectLanguageFromFile(file), [file]);
   const tokenizedHunks = useMemo(
-    () => hunks.map((hunk) => tokenizeHunk(hunk, language)),
-    [hunks, language],
+    () => expandedHunks.map((hunk) => tokenizeHunk(hunk, language)),
+    [expandedHunks, language],
   );
-  const hunksKey = hunks.map((h) => `${h.header}:${h.lines.length}`).join('|');
+  const hunksKey = hunks
+    .map(
+      (h) =>
+        `${h.header}:${h.lines.length}:${h.lines.map((l) => `${l.type}${l.content}`).join('\n')}`,
+    )
+    .join('|');
   const lineRange =
     startLine !== undefined || endLine !== undefined
       ? `L${startLine ?? 1}–${endLine ?? t.diffCard.endKeyword}`
       : null;
+
+  const canExpand =
+    Boolean(onExpandContext) &&
+    status !== 'binary' &&
+    source !== 'missing' &&
+    expandedHunks.length > 0;
+
+  const gaps = useMemo(
+    () =>
+      canExpand
+        ? computeContextGaps(expandedHunks, {
+            fileStatus: status,
+            ...(totalLines !== undefined ? { totalLines } : {}),
+            reachedEof,
+          })
+        : [],
+    [canExpand, expandedHunks, status, totalLines, reachedEof],
+  );
+
+  const topGap = gaps.find((g) => g.kind === 'top') ?? null;
+  const bottomGap = gaps.find((g) => g.kind === 'bottom') ?? null;
+  const betweenGapByHunk = useMemo(() => {
+    const map = new Map<number, DiffContextGap>();
+    for (const gap of gaps) {
+      if (gap.kind === 'between') {
+        map.set(gap.hunkIndex, gap);
+      }
+    }
+    return map;
+  }, [gaps]);
+
+  useEffect(() => {
+    expandEpochRef.current += 1;
+    setExpandedHunks(hunks);
+    setTotalLines(undefined);
+    setReachedEof(false);
+    setLoadingGapKey(null);
+    setExpandError(null);
+    setHasExpanded(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [file, hunksKey]);
 
   useEffect(() => {
     setSelection(null);
@@ -375,6 +454,206 @@ export function DiffHunkCard({
     applyLineSelection(hunkIdx, side, rowIdx, event.shiftKey, false);
   };
 
+  const handleExpandGap = async (gap: DiffContextGap, direction: DiffExpandDirection) => {
+    if (!onExpandContext || loadingGapKey !== null) return;
+    const { startLine: reqStart, endLine: reqEnd } = computeExpandRequestRange(
+      gap,
+      direction,
+      DEFAULT_EXPAND_CHUNK_LINES,
+    );
+    const key = `${gap.kind}:${gap.hunkIndex}`;
+    const epoch = expandEpochRef.current;
+    setLoadingGapKey(key);
+    setExpandError(null);
+
+    try {
+      const side: 'new' | 'old' = status === 'deleted' ? 'old' : 'new';
+      const result = await onExpandContext({
+        file,
+        ...(oldFile !== undefined ? { oldFile } : {}),
+        side,
+        startLine: reqStart,
+        endLine: reqEnd,
+      });
+      if (expandEpochRef.current !== epoch) {
+        return;
+      }
+
+      setTotalLines(result.totalLines);
+      if (
+        gap.kind === 'bottom' &&
+        (result.endLine >= result.totalLines || result.lines.length === 0)
+      ) {
+        setReachedEof(true);
+      }
+
+      if (result.lines.length > 0) {
+        setExpandedHunks((prev) =>
+          mergeExpandedContextLines(prev, {
+            gapKind: gap.kind,
+            hunkIndex: gap.hunkIndex,
+            direction,
+            startLine: result.startLine,
+            lines: result.lines,
+            fileStatus: status,
+          }),
+        );
+        setHasExpanded(true);
+        setSelection(null);
+        dragRef.current = null;
+      }
+    } catch (err) {
+      if (expandEpochRef.current !== epoch) {
+        return;
+      }
+      const message =
+        err instanceof Error && err.message.trim()
+          ? err.message
+          : t.diffCard.expandErrorFallback;
+      setExpandError(message);
+    } finally {
+      if (expandEpochRef.current === epoch) {
+        setLoadingGapKey(null);
+      }
+    }
+  };
+
+  const handleCollapseContext = () => {
+    expandEpochRef.current += 1;
+    setExpandedHunks(hunks);
+    setTotalLines(undefined);
+    setReachedEof(false);
+    setLoadingGapKey(null);
+    setExpandError(null);
+    setHasExpanded(false);
+    setSelection(null);
+    dragRef.current = null;
+  };
+
+  const renderExpandBar = (gap: DiffContextGap) => {
+    const gapKey = `${gap.kind}:${gap.hunkIndex}`;
+    const isLoading = loadingGapKey === gapKey;
+    const isDisabled = loadingGapKey !== null;
+
+    return (
+      <div className="gb-diff-expand-bar">
+        {gap.kind === 'top' && gap.hiddenCount !== null ? (
+          gap.hiddenCount <= DEFAULT_EXPAND_CHUNK_LINES ? (
+            <button
+              type="button"
+              className="gb-diff-expand-btn"
+              disabled={isDisabled}
+              onClick={() => void handleExpandGap(gap, 'up')}
+            >
+              {`↑ ${t.diffCard.expandLinesButton(gap.hiddenCount)}`}
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="gb-diff-expand-btn"
+                disabled={isDisabled}
+                onClick={() => void handleExpandGap(gap, 'up')}
+              >
+                {`↑ ${t.diffCard.expandUpButton(DEFAULT_EXPAND_CHUNK_LINES)}`}
+              </button>
+              {gap.hiddenCount <= MAX_EXPAND_ALL_LINES ? (
+                <button
+                  type="button"
+                  className="gb-diff-expand-btn"
+                  disabled={isDisabled}
+                  onClick={() => void handleExpandGap(gap, 'all')}
+                >
+                  {`↑ ${t.diffCard.expandAllButton(gap.hiddenCount)}`}
+                </button>
+              ) : null}
+            </>
+          )
+        ) : null}
+
+        {gap.kind === 'between' && gap.hiddenCount !== null ? (
+          gap.hiddenCount <= DEFAULT_EXPAND_CHUNK_LINES ? (
+            <button
+              type="button"
+              className="gb-diff-expand-btn"
+              disabled={isDisabled}
+              onClick={() => void handleExpandGap(gap, 'all')}
+            >
+              {`↕ ${t.diffCard.expandLinesButton(gap.hiddenCount)}`}
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="gb-diff-expand-btn"
+                disabled={isDisabled}
+                onClick={() => void handleExpandGap(gap, 'down')}
+              >
+                {`↓ ${t.diffCard.expandDownButton(DEFAULT_EXPAND_CHUNK_LINES)}`}
+              </button>
+              <button
+                type="button"
+                className="gb-diff-expand-btn"
+                disabled={isDisabled}
+                onClick={() => void handleExpandGap(gap, 'up')}
+              >
+                {`↑ ${t.diffCard.expandUpButton(DEFAULT_EXPAND_CHUNK_LINES)}`}
+              </button>
+              {gap.hiddenCount <= MAX_EXPAND_ALL_LINES ? (
+                <button
+                  type="button"
+                  className="gb-diff-expand-btn"
+                  disabled={isDisabled}
+                  onClick={() => void handleExpandGap(gap, 'all')}
+                >
+                  {`↕ ${t.diffCard.expandAllButton(gap.hiddenCount)}`}
+                </button>
+              ) : null}
+            </>
+          )
+        ) : null}
+
+        {gap.kind === 'bottom' ? (
+          gap.hiddenCount !== null && gap.hiddenCount <= DEFAULT_EXPAND_CHUNK_LINES ? (
+            <button
+              type="button"
+              className="gb-diff-expand-btn"
+              disabled={isDisabled}
+              onClick={() => void handleExpandGap(gap, 'down')}
+            >
+              {`↓ ${t.diffCard.expandLinesButton(gap.hiddenCount)}`}
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="gb-diff-expand-btn"
+                disabled={isDisabled}
+                onClick={() => void handleExpandGap(gap, 'down')}
+              >
+                {`↓ ${t.diffCard.expandDownButton(DEFAULT_EXPAND_CHUNK_LINES)}`}
+              </button>
+              {gap.hiddenCount !== null && gap.hiddenCount <= MAX_EXPAND_ALL_LINES ? (
+                <button
+                  type="button"
+                  className="gb-diff-expand-btn"
+                  disabled={isDisabled}
+                  onClick={() => void handleExpandGap(gap, 'all')}
+                >
+                  {`↓ ${t.diffCard.expandAllButton(gap.hiddenCount)}`}
+                </button>
+              ) : null}
+            </>
+          )
+        ) : null}
+
+        {isLoading ? (
+          <span className="gb-diff-expand-loading">{t.diffCard.expandingContextLabel}</span>
+        ) : null}
+      </div>
+    );
+  };
+
   const renderSelectionBar = (resolved: ResolvedLineRange) => {
     if (!onAskAboutHunk) return null;
     const rangeLabel = formatLineRangeLabel(resolved.startLine, resolved.endLine);
@@ -442,26 +721,52 @@ export function DiffHunkCard({
           ) : null}
         </div>
 
-        {onAskAboutHunk ? (
-          <button
-            type="button"
-            className="gb-btn gb-btn--sm"
-            onClick={() =>
-              onAskAboutHunk({
-                file,
-                ...(startLine !== undefined ? { startLine } : {}),
-                ...(endLine !== undefined ? { endLine } : {}),
-              })
-            }
-          >
-            {t.diffCard.askAboutHunkButton}
-          </button>
-        ) : null}
+        <div className="gb-diff-card-actions">
+          {hasExpanded ? (
+            <button
+              type="button"
+              className="gb-btn gb-btn--sm"
+              title={t.diffCard.collapseContextTitle}
+              onClick={handleCollapseContext}
+            >
+              {t.diffCard.collapseContextButton}
+            </button>
+          ) : null}
+          {onAskAboutHunk ? (
+            <button
+              type="button"
+              className="gb-btn gb-btn--sm"
+              onClick={() =>
+                onAskAboutHunk({
+                  file,
+                  ...(startLine !== undefined ? { startLine } : {}),
+                  ...(endLine !== undefined ? { endLine } : {}),
+                })
+              }
+            >
+              {t.diffCard.askAboutHunkButton}
+            </button>
+          ) : null}
+        </div>
       </header>
 
       {note ? <div className="gb-diff-note">{note}</div> : null}
 
-      {hunks.length === 0 ? (
+      {expandError ? (
+        <div className="gb-diff-expand-error" role="alert">
+          <span>{expandError}</span>
+          <button
+            type="button"
+            className="gb-btn gb-btn--sm"
+            aria-label={t.diffCard.dismissExpandErrorAriaLabel}
+            onClick={() => setExpandError(null)}
+          >
+            ×
+          </button>
+        </div>
+      ) : null}
+
+      {expandedHunks.length === 0 ? (
         <div className="gb-diff-empty">
           {status === 'binary'
             ? t.diffCard.binaryFileEmpty
@@ -470,7 +775,7 @@ export function DiffHunkCard({
               : t.diffCard.noTextHunksEmpty}
         </div>
       ) : (
-        hunks.map((hunk, hunkIdx) => {
+        expandedHunks.map((hunk, hunkIdx) => {
           const tokenized = tokenizedHunks[hunkIdx]!;
           const rows = mode === 'split' ? tokenized.rows : null;
           const activeSelection = selection?.hunkIdx === hunkIdx ? selection : null;
@@ -482,6 +787,9 @@ export function DiffHunkCard({
             mode === 'unified' && activeSelection
               ? resolveUnifiedSelection(hunk.lines, activeSelection)
               : null;
+          const hunkTopGap = hunkIdx === 0 ? topGap : null;
+          const hunkBetweenGap = betweenGapByHunk.get(hunkIdx) ?? null;
+          const hunkBottomGap = hunkIdx === expandedHunks.length - 1 ? bottomGap : null;
 
           return (
             <div key={`${hunk.header}-${hunkIdx}`} className="gb-diff-hunk">
@@ -493,6 +801,11 @@ export function DiffHunkCard({
                   aria-label={t.diffCard.tableAriaLabel(file, hunkIdx + 1)}
                 >
                   <tbody>
+                    {hunkTopGap ? (
+                      <tr className="gb-diff-expand-row">
+                        <td colSpan={4}>{renderExpandBar(hunkTopGap)}</td>
+                      </tr>
+                    ) : null}
                     {rows.map((row, rowIdx) => {
                       const leftSelectable =
                         selectable && row.left.type !== 'empty' && row.left.lineNumber !== undefined;
@@ -620,10 +933,23 @@ export function DiffHunkCard({
                         </Fragment>
                       );
                     })}
+                    {hunkBetweenGap ? (
+                      <tr className="gb-diff-expand-row">
+                        <td colSpan={4}>{renderExpandBar(hunkBetweenGap)}</td>
+                      </tr>
+                    ) : null}
+                    {hunkBottomGap ? (
+                      <tr className="gb-diff-expand-row">
+                        <td colSpan={4}>{renderExpandBar(hunkBottomGap)}</td>
+                      </tr>
+                    ) : null}
                   </tbody>
                 </table>
               ) : (
                 <div className="gb-diff-unified" data-testid="unified-diff-view">
+                  {hunkTopGap ? (
+                    <div className="gb-diff-expand-row">{renderExpandBar(hunkTopGap)}</div>
+                  ) : null}
                   {hunk.lines.map((line, lineIdx) => {
                     const marker = line.type === 'add' ? '+' : line.type === 'del' ? '-' : ' ';
                     const defaultSide: DiffLineSide = line.type === 'del' ? 'old' : 'new';
@@ -721,6 +1047,12 @@ export function DiffHunkCard({
                       </Fragment>
                     );
                   })}
+                  {hunkBetweenGap ? (
+                    <div className="gb-diff-expand-row">{renderExpandBar(hunkBetweenGap)}</div>
+                  ) : null}
+                  {hunkBottomGap ? (
+                    <div className="gb-diff-expand-row">{renderExpandBar(hunkBottomGap)}</div>
+                  ) : null}
                 </div>
               )}
             </div>
