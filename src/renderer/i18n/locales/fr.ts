@@ -171,6 +171,7 @@ export const fr: TranslationCatalog = {
     reviewedProgress: (reviewed, total) => `${reviewed}/${total} relues`,
     diffCoverage: (covered, total) =>
       `Couverture du diff : ${covered}/${total} fichiers couverts`,
+    unverifiedInlineCoverage: 'Mode diff intégré — couverture Git complète non vérifiée',
     fileCount: (count) => `${count} ${count === 1 ? 'fichier' : 'fichiers'}`,
     markStopReadTitle: 'Marquer comme lu (r)',
     markStopReadAriaLabel: (stopNumber) => `Marquer l’étape ${stopNumber} comme lue`,
@@ -191,6 +192,10 @@ export const fr: TranslationCatalog = {
     drawerHeader: 'Diagramme et chat',
     closeDrawerAriaLabel: 'Fermer le panneau Diagramme et chat',
     closeDrawerButton: 'Fermer',
+    resizeDrawerAriaLabel: 'Redimensionner le panneau diagramme et chat',
+    resizeDrawerTitle: 'Glisser ou utiliser les flèches Gauche/Droite pour redimensionner',
+    resizeDrawerChatAriaLabel: 'Redimensionner la séparation diagramme et chat',
+    resizeDrawerChatTitle: 'Glisser ou utiliser les flèches Haut/Bas pour redimensionner',
     askAboutLinesPrompt: (file, lineRef, isOldSide) =>
       `À propos de ${file}:${lineRef}${isOldSide ? ' (ancien)' : ''} : `,
     askAboutHunkPrompt: (file, startLine, endLine) => {

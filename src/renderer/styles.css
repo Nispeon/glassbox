@@ -295,8 +295,15 @@ textarea {
   transition: background 0.15s ease;
 }
 
-.gb-divider-horizontal:hover {
+.gb-divider-horizontal:hover,
+.gb-divider-horizontal--dragging {
   background: var(--accent);
+}
+
+.gb-divider:focus-visible,
+.gb-divider-horizontal:focus-visible {
+  outline: none;
+  background: var(--accent-bright);
 }
 
 .gb-right-pane {
@@ -1356,6 +1363,39 @@ textarea {
   color: var(--text-muted);
 }
 
+.gb-cw-coverage-unverified {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  background: rgba(14, 165, 233, 0.08);
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.gb-cw-coverage-unverified-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  color: var(--accent-bright);
+  font-size: 10px;
+  font-weight: 700;
+  font-style: normal;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.gb-cw-uncovered-top {
+  padding-top: 2px;
+}
+
 .gb-cw-stop-list {
   flex: 1;
   min-height: 0;
@@ -1468,11 +1508,6 @@ textarea {
   cursor: pointer;
 }
 
-.gb-cw-rail-footer {
-  padding: 8px;
-  border-top: 1px solid var(--border);
-}
-
 .gb-cw-uncovered-btn {
   width: 100%;
   display: flex;
@@ -1481,23 +1516,32 @@ textarea {
   gap: 8px;
   padding: 8px 10px;
   border-radius: 7px;
-  border: 1px solid var(--border);
-  background: var(--bg-elevated);
-  color: var(--text-secondary);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.1);
+  color: #fde68a;
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
   text-align: left;
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
 }
 
 .gb-cw-uncovered-btn:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
+  border-color: var(--warning);
+  background: rgba(245, 158, 11, 0.18);
+  color: #fef3c7;
 }
 
 .gb-cw-uncovered-btn--active {
   border-color: var(--warning);
   background: var(--warning-soft);
+  color: #fef3c7;
+  box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.35);
+}
+
+.gb-cw-uncovered-badge {
+  border-color: rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.18);
   color: #fde68a;
 }
 
@@ -1931,14 +1975,23 @@ textarea {
 
 /* Right slide-over drawer (Diagram & Chat) */
 .gb-cw-drawer {
-  width: 420px;
-  max-width: 42vw;
+  position: relative;
+  width: 380px;
+  max-width: 60vw;
+  padding-left: 5px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
   background: var(--bg-surface);
-  border-left: 1px solid var(--border);
   min-height: 0;
+}
+
+.gb-cw-drawer-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 2;
 }
 
 .gb-cw-drawer-header {
@@ -1949,12 +2002,13 @@ textarea {
   border-bottom: 1px solid var(--border);
   font-weight: 700;
   font-size: 12.5px;
+  flex-shrink: 0;
 }
 
 .gb-cw-drawer-diagram {
   padding: 10px 12px;
-  border-bottom: 1px solid var(--border);
-  max-height: 45%;
+  flex-shrink: 0;
+  min-height: 0;
   overflow-y: auto;
 }
 
@@ -1968,6 +2022,8 @@ textarea {
 .gb-cw-drawer-chat .gb-chat {
   flex: 1;
   height: auto;
+  min-height: 0;
+  flex-shrink: 1;
 }
 
 /* Guided Product Tour Overlay */

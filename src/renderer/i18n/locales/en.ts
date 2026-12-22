@@ -170,6 +170,7 @@ export const en: TranslationCatalog = {
     expandRailTitle: 'Show stops rail ([)',
     reviewedProgress: (reviewed, total) => `${reviewed}/${total} reviewed`,
     diffCoverage: (covered, total) => `Diff coverage: ${covered}/${total} files covered`,
+    unverifiedInlineCoverage: 'Inline diff mode — full Git diff coverage unverified',
     fileCount: (count) => `${count} ${count === 1 ? 'file' : 'files'}`,
     markStopReadTitle: 'Mark stop as read (r)',
     markStopReadAriaLabel: (stopNumber) => `Mark stop ${stopNumber} as read`,
@@ -190,6 +191,10 @@ export const en: TranslationCatalog = {
     drawerHeader: 'Diagram & Chat',
     closeDrawerAriaLabel: 'Close Diagram and Chat drawer',
     closeDrawerButton: 'Close',
+    resizeDrawerAriaLabel: 'Resize diagram and chat drawer',
+    resizeDrawerTitle: 'Drag or use Left/Right arrows to resize drawer',
+    resizeDrawerChatAriaLabel: 'Resize diagram and chat split',
+    resizeDrawerChatTitle: 'Drag or use Up/Down arrows to resize diagram and chat',
     askAboutLinesPrompt: (file, lineRef, isOldSide) =>
       `Regarding ${file}:${lineRef}${isOldSide ? ' (old)' : ''}: `,
     askAboutHunkPrompt: (file, startLine, endLine) => {

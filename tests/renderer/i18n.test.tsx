@@ -327,6 +327,15 @@ describe('Glassbox i18n language switcher (EN / FR / ES)', () => {
     expect(screen.getByRole('button', { name: fr.codeWalkthrough.unifiedButton })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: fr.diffCard.askAboutHunkButton })).toBeInTheDocument();
 
+    // Open Code Walkthrough drawer in French and verify localized resize handles
+    await user.click(screen.getByRole('button', { name: fr.codeWalkthrough.highlightInDiagramButton }));
+    expect(
+      screen.getByRole('separator', { name: fr.codeWalkthrough.resizeDrawerAriaLabel }),
+    ).toHaveAttribute('title', fr.codeWalkthrough.resizeDrawerTitle);
+    expect(
+      screen.getByRole('separator', { name: fr.codeWalkthrough.resizeDrawerChatAriaLabel }),
+    ).toHaveAttribute('title', fr.codeWalkthrough.resizeDrawerChatTitle);
+
     await user.click(screen.getByRole('button', { name: fr.diffCard.selectNewLineAriaLabel(11) }));
     expect(
       screen.getByRole('button', { name: fr.diffCard.askAboutRangeButton('L11') }),
@@ -341,6 +350,18 @@ describe('Glassbox i18n language switcher (EN / FR / ES)', () => {
     expect(screen.getByRole('button', { name: es.codeWalkthrough.sideBySideButton })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: es.codeWalkthrough.unifiedButton })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: es.diffCard.askAboutHunkButton })).toBeInTheDocument();
+    expect(
+      screen.getByRole('separator', { name: es.codeWalkthrough.resizeDrawerAriaLabel }),
+    ).toHaveAttribute('title', es.codeWalkthrough.resizeDrawerTitle);
+    expect(
+      screen.getByRole('separator', { name: es.codeWalkthrough.resizeDrawerChatAriaLabel }),
+    ).toHaveAttribute('title', es.codeWalkthrough.resizeDrawerChatTitle);
+    expect(en.codeWalkthrough.unverifiedInlineCoverage).not.toBe(
+      fr.codeWalkthrough.unverifiedInlineCoverage,
+    );
+    expect(fr.codeWalkthrough.unverifiedInlineCoverage).not.toBe(
+      es.codeWalkthrough.unverifiedInlineCoverage,
+    );
     expect(
       screen.getByRole('button', { name: es.diffCard.askAboutRangeButton('L11') }),
     ).toBeInTheDocument();
