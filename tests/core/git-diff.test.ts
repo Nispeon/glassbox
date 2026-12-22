@@ -220,8 +220,9 @@ describe('resolveCodeWalkthroughDiff', () => {
     expect(resolved.stops[1]!.tag).toBe('normal');
     expect(resolved.stops[1]!.hunks[0]!.status).toBe('added');
 
-    // Coverage: src/auth.ts and src/new-feature.ts are covered (2 of 5 files)
-    expect(resolved.coverage).toEqual({ coveredFiles: 2, totalFiles: 5 });
+    // Coverage: only src/new-feature.ts is fully covered (1 of 5 files);
+    // src/auth.ts still has an uncovered hunk at line 41
+    expect(resolved.coverage).toEqual({ coveredFiles: 1, totalFiles: 5 });
 
     // Uncovered files: src/auth.ts (second hunk only!), src/legacy.ts, src/new-name.ts, assets/logo.png
     const uncoveredNames = resolved.uncoveredFiles.map((f) => f.file);
@@ -321,5 +322,66 @@ describe('resolveCodeWalkthroughDiff', () => {
     expect(resolved.stops[0]!.hunks[1]!.source).toBe('missing');
     expect(resolved.uncoveredFiles).toEqual([]);
     expect(resolved.coverage).toEqual({ coveredFiles: 1, totalFiles: 2 });
+  });
+
+  it('counts only fully covered files toward coveredFiles when a file has uncovered hunks remaining', () => {
+    const twoFileDiff = [
+      'diff --git a/src/a.ts b/src/a.ts',
+      '--- a/src/a.ts',
+      '+++ b/src/a.ts',
+      '@@ -1,2 +1,3 @@',
+      ' export const a1 = 1;',
+      '+export const a2 = 2;',
+      ' export const a3 = 3;',
+      '@@ -20,2 +21,3 @@',
+      ' export function helper() {',
+      '+  return true;',
+      ' }',
+      'diff --git a/src/b.ts b/src/b.ts',
+      '--- a/src/b.ts',
+      '+++ b/src/b.ts',
+      '@@ -1,1 +1,2 @@',
+      ' export const b1 = 1;',
+      '+export const b2 = 2;',
+    ].join('\n');
+
+    const partialPlan: CodeWalkthroughPlan = {
+      title: 'Partial hunk coverage',
+      stops: [
+        {
+          id: 's1',
+          title: 'Cover first hunk of a.ts and all of b.ts',
+          summary: 'Leaves second hunk of a.ts uncovered.',
+          hunks: [
+            { file: 'src/a.ts', startLine: 1, endLine: 3 },
+            { file: 'src/b.ts' },
+          ],
+        },
+      ],
+    };
+
+    const partialResolved = resolveCodeWalkthroughDiff(partialPlan, twoFileDiff);
+    expect(partialResolved.uncoveredFiles).toHaveLength(1);
+    expect(partialResolved.uncoveredFiles[0]!.file).toBe('src/a.ts');
+    expect(partialResolved.uncoveredFiles[0]!.hunks).toHaveLength(1);
+    expect(partialResolved.uncoveredFiles[0]!.hunks[0]!.newStart).toBe(21);
+    expect(partialResolved.coverage).toEqual({ coveredFiles: 1, totalFiles: 2 });
+
+    const fullPlan: CodeWalkthroughPlan = {
+      ...partialPlan,
+      stops: [
+        ...partialPlan.stops,
+        {
+          id: 's2',
+          title: 'Cover second hunk of a.ts',
+          summary: 'Covers remaining helper hunk.',
+          hunks: [{ file: 'src/a.ts', startLine: 20, endLine: 24 }],
+        },
+      ],
+    };
+
+    const fullResolved = resolveCodeWalkthroughDiff(fullPlan, twoFileDiff);
+    expect(fullResolved.uncoveredFiles).toEqual([]);
+    expect(fullResolved.coverage).toEqual({ coveredFiles: 2, totalFiles: 2 });
   });
 });

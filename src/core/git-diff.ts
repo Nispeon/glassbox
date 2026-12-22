@@ -579,7 +579,7 @@ export function resolveCodeWalkthroughDiff(
     stops,
     uncoveredFiles,
     coverage: {
-      coveredFiles: touchedFiles.size,
+      coveredFiles: parsedFiles.length - uncoveredFiles.length,
       totalFiles: parsedFiles.length,
     },
   };
