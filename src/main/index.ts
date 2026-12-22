@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain, session, WebContentsView } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, session, shell, WebContentsView } from 'electron';
+import { z } from 'zod';
 import {
   createBridgeServer,
   removeRuntimeConfig,
@@ -13,17 +14,22 @@ import {
   createWalkthroughEngine,
   exportCodeWalkthroughToHtml,
   exportCodeWalkthroughToMarkdown,
+  mapAppCommandToNavAction,
+  mapKeyInputToNavAction,
+  type BrowserNavAction,
+  type BrowserNavigationState,
   type WalkthroughEngine,
 } from '../core/index.js';
 import {
+  ProjectLauncherConfigSchema,
+  RemotePrSummarySchema,
   createGitHubGhProvider,
   createPrLauncher,
   createProjectRegistry,
+  readRepoConfig,
   type PrLauncher,
-  type ProjectLauncherConfig,
   type ProjectRegistry,
   type RemotePrProvider,
-  type RemotePrSummary,
 } from '../launcher/index.js';
 import type {
   BrowserViewportBounds,
@@ -31,6 +37,7 @@ import type {
 } from '../renderer/ipc-types.js';
 import { createElectronCdpAdapter } from './electron-cdp-adapter.js';
 import { createLocalGitDiffProvider } from './git-diff-reader.js';
+import { fetchLinkPreview } from './link-preview.js';
 import { isTrustedLocalHost } from './trusted-hosts.js';
 
 function parseNonNegativeInt(raw: string | undefined, fallback: number): number {
@@ -47,13 +54,75 @@ function parsePositiveInt(raw: string | undefined, fallback: number): number {
 
 let mainWindow: BrowserWindow | null = null;
 let browserView: WebContentsView | null = null;
+let browserViewVisible = false;
 let bridgeServer: BridgeServer | null = null;
 let prLauncher: PrLauncher | null = null;
 let unsubscribeEngine: (() => void) | null = null;
+let gestureNavListener: ((event: Electron.IpcMainEvent, payload: unknown) => void) | null = null;
+let lastSwipeNavAt = 0;
+const SWIPE_NAV_COOLDOWN_MS = 900;
+
+function getBrowserNavigationState(): BrowserNavigationState {
+  if (!browserView || browserView.webContents.isDestroyed()) {
+    return { url: '', canGoBack: false, canGoForward: false, isLoading: false };
+  }
+  const wc = browserView.webContents;
+  return {
+    url: wc.getURL(),
+    canGoBack: wc.navigationHistory.canGoBack(),
+    canGoForward: wc.navigationHistory.canGoForward(),
+    isLoading: wc.isLoading(),
+  };
+}
+
+function emitBrowserNavigationState(): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('glassbox:browser-nav-update', getBrowserNavigationState());
+  }
+}
+
+function executeBrowserNav(
+  action: BrowserNavAction,
+  opts?: { requireVisible?: boolean },
+): boolean {
+  if (!browserView || browserView.webContents.isDestroyed()) {
+    return false;
+  }
+  if (opts?.requireVisible && !browserViewVisible) {
+    return false;
+  }
+
+  const wc = browserView.webContents;
+  switch (action) {
+    case 'back':
+      if (!wc.navigationHistory.canGoBack()) {
+        return false;
+      }
+      wc.navigationHistory.goBack();
+      break;
+    case 'forward':
+      if (!wc.navigationHistory.canGoForward()) {
+        return false;
+      }
+      wc.navigationHistory.goForward();
+      break;
+    case 'reload':
+      if (wc.isLoading()) {
+        wc.stop();
+      } else {
+        wc.reload();
+      }
+      break;
+  }
+
+  emitBrowserNavigationState();
+  return true;
+}
 
 function applyBrowserBounds(bounds: BrowserViewportBounds): void {
   if (!browserView) return;
   const visible = bounds.visible && bounds.width > 0 && bounds.height > 0;
+  browserViewVisible = visible;
   browserView.setVisible(visible);
   if (visible) {
     browserView.setBounds({
@@ -98,9 +167,17 @@ async function createAppWindow(): Promise<void> {
     },
   });
 
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    void url;
+    return { action: 'deny' };
+  });
+
+  const browserNavPreloadPath = path.join(__dirname, '../preload/browser-nav.cjs');
+
   browserView = new WebContentsView({
     webPreferences: {
       session: browserSession,
+      preload: browserNavPreloadPath,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -108,7 +185,38 @@ async function createAppWindow(): Promise<void> {
   });
 
   mainWindow.contentView.addChildView(browserView);
+  browserViewVisible = false;
   browserView.setVisible(false);
+
+  const wc = browserView.webContents;
+  wc.on('did-navigate', emitBrowserNavigationState);
+  wc.on('did-navigate-in-page', emitBrowserNavigationState);
+  wc.on('did-start-loading', emitBrowserNavigationState);
+  wc.on('did-stop-loading', emitBrowserNavigationState);
+  wc.on('did-fail-load', emitBrowserNavigationState);
+  wc.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return;
+    const action = mapKeyInputToNavAction(input);
+    if (!action) return;
+    event.preventDefault();
+    executeBrowserNav(action, { requireVisible: true });
+  });
+
+  mainWindow.on('app-command', (_event, cmd) => {
+    const action = mapAppCommandToNavAction(cmd);
+    if (action) {
+      executeBrowserNav(action, { requireVisible: true });
+    }
+  });
+
+  mainWindow.on('swipe', (_event, direction) => {
+    if (direction === 'left') {
+      executeBrowserNav('back', { requireVisible: true });
+    } else if (direction === 'right') {
+      executeBrowserNav('forward', { requireVisible: true });
+    }
+  });
+
   await browserView.webContents.loadURL('about:blank');
 
   const cdpAdapter = createElectronCdpAdapter(browserView.webContents);
@@ -170,7 +278,54 @@ async function createAppWindow(): Promise<void> {
   mainWindow.on('closed', () => {
     mainWindow = null;
     browserView = null;
+    browserViewVisible = false;
   });
+}
+
+const IPC_HANDLE_CHANNELS = [
+  'glassbox:get-active-session',
+  'glassbox:run-next-step',
+  'glassbox:run-step',
+  'glassbox:replay-from-start',
+  'glassbox:select-snapshot',
+  'glassbox:return-to-live',
+  'glassbox:select-code-stop',
+  'glassbox:toggle-code-stop-reviewed',
+  'glassbox:export-code-walkthrough',
+  'glassbox:post-user-message',
+  'glassbox:send-step-error',
+  'glassbox:clear-step-error',
+  'glassbox:end-session',
+  'glassbox:reset-browser-session',
+  'glassbox:navigate-browser',
+  'glassbox:set-browser-bounds',
+  'glassbox:list-projects',
+  'glassbox:upsert-project',
+  'glassbox:remove-project',
+  'glassbox:read-repo-config',
+  'glassbox:list-pull-requests',
+  'glassbox:launch-pull-request',
+  'glassbox:get-active-pr-launch',
+  'glassbox:cleanup-pr-worktree',
+  'glassbox:fetch-link-preview',
+  'glassbox:open-external-url',
+  'glassbox:get-browser-nav-state',
+  'glassbox:browser-go-back',
+  'glassbox:browser-go-forward',
+  'glassbox:browser-reload',
+] as const;
+
+const NonEmptyIdSchema = z.string().trim().min(1);
+const OptionalSearchSchema = z.string().optional();
+
+function unregisterIpcHandlers(): void {
+  for (const channel of IPC_HANDLE_CHANNELS) {
+    ipcMain.removeHandler(channel);
+  }
+  if (gestureNavListener) {
+    ipcMain.removeListener('glassbox:browser-gesture-nav', gestureNavListener);
+    gestureNavListener = null;
+  }
 }
 
 function registerIpcHandlers(
@@ -180,6 +335,7 @@ function registerIpcHandlers(
   prProvider: RemotePrProvider,
   launcher: PrLauncher,
 ): void {
+  unregisterIpcHandlers();
   ipcMain.handle('glassbox:get-active-session', () => engine.getActiveSession());
   ipcMain.handle('glassbox:run-next-step', (_e, sessionId: string) =>
     engine.runNextStep(sessionId),
@@ -250,6 +406,9 @@ function registerIpcHandlers(
   ipcMain.handle('glassbox:send-step-error', (_e, sessionId: string, stepIndex: number) =>
     engine.sendStepErrorToAgent(sessionId, stepIndex),
   );
+  ipcMain.handle('glassbox:clear-step-error', (_e, sessionId: string, stepIndex?: number) =>
+    engine.clearStepError(sessionId, stepIndex),
+  );
   ipcMain.handle('glassbox:end-session', async (_e, sessionId: string) => {
     const state = await engine.endSession(sessionId);
     const activeLaunch = launcher.getActiveLaunch();
@@ -265,36 +424,95 @@ function registerIpcHandlers(
   });
 
   ipcMain.handle('glassbox:list-projects', () => projectRegistry.listProjects());
-  ipcMain.handle('glassbox:upsert-project', (_e, project: ProjectLauncherConfig) =>
-    projectRegistry.upsertProject(project),
+  ipcMain.handle('glassbox:upsert-project', (_e, project: unknown) =>
+    projectRegistry.upsertProject(ProjectLauncherConfigSchema.parse(project)),
   );
-  ipcMain.handle('glassbox:remove-project', (_e, projectId: string) =>
-    projectRegistry.removeProject(projectId),
+  ipcMain.handle('glassbox:remove-project', (_e, projectId: unknown) =>
+    projectRegistry.removeProject(NonEmptyIdSchema.parse(projectId)),
   );
-  ipcMain.handle('glassbox:list-pull-requests', async (_e, projectId: string, search?: string) => {
-    const project = projectRegistry.getProject(projectId);
-    if (!project) {
-      throw new Error(`Project "${projectId}" was not found.`);
-    }
-    return prProvider.listOpenPrs(project.repo, { search });
-  });
+  ipcMain.handle('glassbox:read-repo-config', (_e, localPath: unknown) =>
+    readRepoConfig(NonEmptyIdSchema.parse(localPath)),
+  );
+  ipcMain.handle(
+    'glassbox:list-pull-requests',
+    async (_e, projectId: unknown, search?: unknown) => {
+      const safeProjectId = NonEmptyIdSchema.parse(projectId);
+      const safeSearch = OptionalSearchSchema.parse(search);
+      const project = projectRegistry.getProject(safeProjectId);
+      if (!project) {
+        throw new Error(`Project "${safeProjectId}" was not found.`);
+      }
+      return prProvider.listOpenPrs(project.repo, { search: safeSearch });
+    },
+  );
   ipcMain.handle(
     'glassbox:launch-pull-request',
-    async (_e, projectId: string, pr: RemotePrSummary) => {
-      const project = projectRegistry.getProject(projectId);
+    async (_e, projectId: unknown, pr: unknown) => {
+      const safeProjectId = NonEmptyIdSchema.parse(projectId);
+      const safePr = RemotePrSummarySchema.parse(pr);
+      const project = projectRegistry.getProject(safeProjectId);
       if (!project) {
-        throw new Error(`Project "${projectId}" was not found.`);
+        throw new Error(`Project "${safeProjectId}" was not found.`);
       }
-      return launcher.launchPullRequest({ project, pr });
+      return launcher.launchPullRequest({ project, pr: safePr });
     },
   );
   ipcMain.handle('glassbox:get-active-pr-launch', () => launcher.getActiveLaunch());
-  ipcMain.handle('glassbox:cleanup-pr-worktree', (_e, launchId: string) =>
-    launcher.cleanupWorktree(launchId),
+  ipcMain.handle('glassbox:cleanup-pr-worktree', (_e, launchId: unknown) =>
+    launcher.cleanupWorktree(NonEmptyIdSchema.parse(launchId)),
   );
+
+  ipcMain.handle('glassbox:fetch-link-preview', (_e, url: string) => fetchLinkPreview(url));
+  ipcMain.handle('glassbox:open-external-url', async (_e, rawUrl: string) => {
+    const trimmed = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+    if (!trimmed) {
+      throw new Error('External URL must not be empty.');
+    }
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error(
+        `Unsupported external URL protocol "${parsed.protocol}": only http: and https: are allowed.`,
+      );
+    }
+    await shell.openExternal(parsed.toString());
+  });
+  ipcMain.handle('glassbox:get-browser-nav-state', () => getBrowserNavigationState());
+  ipcMain.handle('glassbox:browser-go-back', () => {
+    executeBrowserNav('back');
+  });
+  ipcMain.handle('glassbox:browser-go-forward', () => {
+    executeBrowserNav('forward');
+  });
+  ipcMain.handle('glassbox:browser-reload', () => {
+    executeBrowserNav('reload');
+  });
+
+  gestureNavListener = (event, payload) => {
+    if (!browserView || browserView.webContents.isDestroyed()) return;
+    if (event.sender !== browserView.webContents) return;
+    if (!payload || typeof payload !== 'object') return;
+    const { action, source } = payload as { action?: unknown; source?: unknown };
+    if (action !== 'back' && action !== 'forward' && action !== 'reload') return;
+    if (source !== 'swipe' && source !== 'mouse') return;
+
+    if (source === 'swipe') {
+      const now = Date.now();
+      if (now - lastSwipeNavAt < SWIPE_NAV_COOLDOWN_MS) {
+        return;
+      }
+      if (executeBrowserNav(action, { requireVisible: true })) {
+        lastSwipeNavAt = now;
+      }
+      return;
+    }
+
+    executeBrowserNav(action, { requireVisible: true });
+  };
+  ipcMain.on('glassbox:browser-gesture-nav', gestureNavListener);
 }
 
 async function cleanup(): Promise<void> {
+  unregisterIpcHandlers();
   unsubscribeEngine?.();
   unsubscribeEngine = null;
   removeRuntimeConfig(process.env.GLASSBOX_RUNTIME_DIR);

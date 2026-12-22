@@ -28,6 +28,7 @@
   "dependencies": {
     "@dagrejs/dagre": "^1.1.4",
     "@modelcontextprotocol/sdk": "^1.12.1",
+    "highlight.js": "^11.13.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "zod": "^3.25.0"

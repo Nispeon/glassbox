@@ -1,9 +1,13 @@
 import { ChildProcess, execFile as nodeExecFile, spawn as nodeSpawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { RepoSlugSchema, type AgentCliKind, type ProjectLauncherConfig } from './project-config.js';
+import {
+  ProjectLauncherConfigSchema,
+  type AgentCliKind,
+  type ProjectLauncherConfig,
+} from './project-config.js';
 import type { ExecFileFn, RemotePrSummary } from './pr-provider.js';
 
 export interface AgentCommandSpec {
@@ -201,12 +205,20 @@ function assertSafeGitRef(refName: string): string {
   if (
     !trimmed ||
     trimmed.startsWith('-') ||
+    trimmed.startsWith('+') ||
     trimmed.includes('..') ||
-    /[\s\x00-\x1f\x7f]/.test(trimmed)
+    /[\s\x00-\x1f\x7f~^:?*\[\\]/.test(trimmed)
   ) {
     throw new Error(`Unsafe git branch reference: "${refName}".`);
   }
   return trimmed;
+}
+
+/**
+ * Resolves the user-owned default base directory for isolated PR worktrees (`~/.cache/glassbox/worktrees`).
+ */
+export function resolveDefaultWorktreeBaseDir(): string {
+  return path.join(os.homedir(), '.cache', 'glassbox', 'worktrees');
 }
 
 function buildWalkthroughPrompt(project: ProjectLauncherConfig, pr: RemotePrSummary): string {
@@ -284,12 +296,19 @@ export function createPrLauncher(deps: PrLauncherDeps = {}): PrLauncher {
 
   return {
     async launchPullRequest({ project, pr }: LaunchPullRequestInput): Promise<LaunchedPrSession> {
-      const safeRepo = RepoSlugSchema.parse(project.repo);
+      const validatedProject = ProjectLauncherConfigSchema.parse(project);
+      const safeRepo = validatedProject.repo;
       if (!Number.isInteger(pr.number) || pr.number <= 0) {
         throw new Error(`Invalid PR number: ${pr.number}`);
       }
       const safeHeadRef = assertSafeGitRef(pr.headRefName);
       assertSafeGitRef(pr.baseRefName);
+
+      // Build and validate the agent command up front before touching git worktrees or spawning processes.
+      const prompt = buildWalkthroughPrompt(validatedProject, pr);
+      const agentCmd = buildAgentLaunchCommand(validatedProject.agentCli, prompt, {
+        customAgentCmd: validatedProject.customAgentCmd,
+      });
 
       // Stop any previously running launch so dev server ports don't conflict.
       for (const existing of launches.values()) {
@@ -299,10 +318,13 @@ export function createPrLauncher(deps: PrLauncherDeps = {}): PrLauncher {
       }
 
       const worktreeBaseDir =
-        project.worktreeBaseDir && project.worktreeBaseDir.length > 0
-          ? project.worktreeBaseDir
-          : path.join(os.tmpdir(), 'glassbox-worktrees');
-      mkdirSync(worktreeBaseDir, { recursive: true });
+        validatedProject.worktreeBaseDir && validatedProject.worktreeBaseDir.length > 0
+          ? validatedProject.worktreeBaseDir
+          : resolveDefaultWorktreeBaseDir();
+      if (!existsSync(worktreeBaseDir)) {
+        mkdirSync(worktreeBaseDir, { recursive: true, mode: 0o700 });
+        chmodSync(worktreeBaseDir, 0o700);
+      }
 
       const repoSlug = safeRepo.replace(/[^A-Za-z0-9_.-]+/g, '-');
       const worktreePath = path.join(worktreeBaseDir, `${repoSlug}-pr-${pr.number}`);
@@ -311,7 +333,7 @@ export function createPrLauncher(deps: PrLauncherDeps = {}): PrLauncher {
       try {
         await execGit('git', [
           '-C',
-          project.localPath,
+          validatedProject.localPath,
           'fetch',
           '--no-tags',
           'origin',
@@ -320,32 +342,34 @@ export function createPrLauncher(deps: PrLauncherDeps = {}): PrLauncher {
       } catch {
         await execGit('git', [
           '-C',
-          project.localPath,
+          validatedProject.localPath,
           'fetch',
           '--no-tags',
           'origin',
-          safeHeadRef,
+          `refs/heads/${safeHeadRef}`,
         ]);
       }
 
       // Clear stale worktree registration/directory if re-launching the same PR.
       await execGit('git', [
         '-C',
-        project.localPath,
+        validatedProject.localPath,
         'worktree',
         'remove',
         '--force',
         '--',
         worktreePath,
       ]).catch(() => undefined);
-      await execGit('git', ['-C', project.localPath, 'worktree', 'prune']).catch(() => undefined);
+      await execGit('git', ['-C', validatedProject.localPath, 'worktree', 'prune']).catch(
+        () => undefined,
+      );
       if (existsSync(worktreePath)) {
         rmSync(worktreePath, { recursive: true, force: true });
       }
 
       await execGit('git', [
         '-C',
-        project.localPath,
+        validatedProject.localPath,
         'worktree',
         'add',
         '--detach',
@@ -357,11 +381,11 @@ export function createPrLauncher(deps: PrLauncherDeps = {}): PrLauncher {
       const launchId = idGenerator();
       const session: LaunchedPrSession = {
         launchId,
-        projectId: project.id,
+        projectId: validatedProject.id,
         repo: safeRepo,
         pr: { ...pr },
         worktreePath,
-        appUrl: project.appUrl,
+        appUrl: validatedProject.appUrl,
         status: 'running',
         devServerRunning: false,
         agentRunning: false,
@@ -370,7 +394,7 @@ export function createPrLauncher(deps: PrLauncherDeps = {}): PrLauncher {
 
       const record: InternalLaunchRecord = {
         session,
-        localPath: project.localPath,
+        localPath: validatedProject.localPath,
       };
       launches.set(launchId, record);
 
@@ -384,8 +408,17 @@ export function createPrLauncher(deps: PrLauncherDeps = {}): PrLauncher {
         }
       };
 
-      if (project.devCommand && project.devCommand.trim().length > 0) {
-        const devProc = spawnProcess(project.devCommand.trim(), [], {
+      const attachLifecycle = (proc: SpawnedProcess, onStopped: () => void) => {
+        const handleStop = () => {
+          onStopped();
+          syncExitedStatus();
+        };
+        proc.on?.('exit', handleStop);
+        proc.on?.('error', handleStop);
+      };
+
+      if (validatedProject.devCommand && validatedProject.devCommand.trim().length > 0) {
+        const devProc = spawnProcess(validatedProject.devCommand.trim(), [], {
           cwd: worktreePath,
           shell: true,
           detached: process.platform !== 'win32',
@@ -393,31 +426,29 @@ export function createPrLauncher(deps: PrLauncherDeps = {}): PrLauncher {
         });
         record.devProc = devProc;
         record.session.devServerRunning = true;
-        devProc.on?.('exit', () => {
+        attachLifecycle(devProc, () => {
           record.session.devServerRunning = false;
           record.devProc = undefined;
-          syncExitedStatus();
         });
       }
 
-      const prompt = buildWalkthroughPrompt(project, pr);
-      const agentCmd = buildAgentLaunchCommand(project.agentCli, prompt, {
-        customAgentCmd: project.customAgentCmd,
-      });
-
-      const agentProc = spawnProcess(agentCmd.command, agentCmd.args, {
-        cwd: worktreePath,
-        shell: false,
-        detached: process.platform !== 'win32',
-        stdio: 'ignore',
-      });
-      record.agentProc = agentProc;
-      record.session.agentRunning = true;
-      agentProc.on?.('exit', () => {
-        record.session.agentRunning = false;
-        record.agentProc = undefined;
-        syncExitedStatus();
-      });
+      try {
+        const agentProc = spawnProcess(agentCmd.command, agentCmd.args, {
+          cwd: worktreePath,
+          shell: false,
+          detached: process.platform !== 'win32',
+          stdio: 'ignore',
+        });
+        record.agentProc = agentProc;
+        record.session.agentRunning = true;
+        attachLifecycle(agentProc, () => {
+          record.session.agentRunning = false;
+          record.agentProc = undefined;
+        });
+      } catch (err) {
+        stopRecordProcesses(record);
+        throw err;
+      }
 
       return cloneSession(record.session);
     },

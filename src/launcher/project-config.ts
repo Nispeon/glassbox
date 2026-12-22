@@ -16,16 +16,26 @@ export const RepoSlugSchema = z
     message: 'Repository must not contain ".."',
   });
 
-export const ProjectLauncherConfigSchema = z.object({
-  id: z.string().trim().min(1),
-  repo: RepoSlugSchema,
-  localPath: z.string().trim().min(1),
-  devCommand: z.string().trim().min(1).optional(),
-  appUrl: z.string().trim().min(1).optional(),
-  agentCli: AgentCliKindSchema,
-  customAgentCmd: z.string().trim().min(1).optional(),
-  worktreeBaseDir: z.string().trim().min(1).optional(),
-});
+export const ProjectLauncherConfigSchema = z
+  .object({
+    id: z.string().trim().min(1),
+    repo: RepoSlugSchema,
+    localPath: z.string().trim().min(1),
+    devCommand: z.string().trim().min(1).optional(),
+    appUrl: z.string().trim().min(1).optional(),
+    agentCli: AgentCliKindSchema,
+    customAgentCmd: z.string().trim().min(1).optional(),
+    worktreeBaseDir: z.string().trim().min(1).optional(),
+  })
+  .refine(
+    (val) =>
+      val.agentCli !== 'custom' ||
+      (val.customAgentCmd !== undefined && val.customAgentCmd.trim().length > 0),
+    {
+      message: 'customAgentCmd is required when agentCli is "custom"',
+      path: ['customAgentCmd'],
+    },
+  );
 export type ProjectLauncherConfig = z.infer<typeof ProjectLauncherConfigSchema>;
 
 export const RepoGlassboxConfigSchema = z.object({
@@ -42,8 +52,6 @@ export interface ProjectRegistry {
   removeProject(projectId: string): ProjectLauncherConfig[];
   getProject(projectId: string): ProjectLauncherConfig | null;
 }
-
-const ProjectListSchema = z.array(ProjectLauncherConfigSchema);
 
 function resolveConfigDir(configDir?: string): string {
   if (configDir && configDir.length > 0) {
@@ -76,26 +84,21 @@ export function readRepoConfig(localPath: string): RepoGlassboxConfig | null {
   }
 }
 
-function mergeWithRepoConfig(project: ProjectLauncherConfig): ProjectLauncherConfig {
-  const repoConfig = readRepoConfig(project.localPath);
-  if (!repoConfig) {
-    return { ...project };
-  }
-  return {
-    ...project,
-    repo: project.repo || repoConfig.repo || project.repo,
-    devCommand: project.devCommand ?? repoConfig.devCommand,
-    appUrl: project.appUrl ?? repoConfig.appUrl,
-    agentCli: project.agentCli ?? repoConfig.agentCli,
-  };
-}
-
 function readRawProjects(filePath: string): ProjectLauncherConfig[] {
   try {
     const raw = readFileSync(filePath, 'utf8');
     const parsed: unknown = JSON.parse(raw);
-    const result = ProjectListSchema.safeParse(parsed);
-    return result.success ? result.data : [];
+    if (!Array.isArray(parsed)) {
+      return [];
+    }
+    const valid: ProjectLauncherConfig[] = [];
+    for (const item of parsed) {
+      const result = ProjectLauncherConfigSchema.safeParse(item);
+      if (result.success) {
+        valid.push(result.data);
+      }
+    }
+    return valid;
   } catch {
     return [];
   }
@@ -113,13 +116,13 @@ function writeRawProjects(filePath: string, projects: ProjectLauncherConfig[]): 
 }
 
 /**
- * Creates a persistent project registry backed by `projects.json` and enriched with `.glassbox.json`.
+ * Creates a persistent project registry backed by `projects.json`.
  */
 export function createProjectRegistry(opts?: { configDir?: string }): ProjectRegistry {
   const filePath = getProjectsFilePath(opts?.configDir);
 
   const listProjects = (): ProjectLauncherConfig[] => {
-    return readRawProjects(filePath).map(mergeWithRepoConfig);
+    return readRawProjects(filePath);
   };
 
   return {
@@ -138,7 +141,7 @@ export function createProjectRegistry(opts?: { configDir?: string }): ProjectReg
           ? existing.map((item, idx) => (idx === index ? validated : item))
           : [...existing, validated];
       writeRawProjects(filePath, next);
-      return next.map(mergeWithRepoConfig);
+      return next;
     },
 
     removeProject(projectId: string): ProjectLauncherConfig[] {
@@ -147,7 +150,7 @@ export function createProjectRegistry(opts?: { configDir?: string }): ProjectReg
       if (next.length !== existing.length) {
         writeRawProjects(filePath, next);
       }
-      return next.map(mergeWithRepoConfig);
+      return next;
     },
   };
 }

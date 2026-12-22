@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { WalkthroughPlan, WalkthroughSessionState } from '../../src/core/types.js';
-import type { GlassboxApi } from '../../src/renderer/ipc-types.js';
+import type { BrowserNavigationState, GlassboxApi } from '../../src/renderer/ipc-types.js';
 import { App } from '../../src/renderer/App.js';
 
 function makePlan(): WalkthroughPlan {
@@ -112,8 +112,17 @@ function makeSession(overrides: Partial<WalkthroughSessionState> = {}): Walkthro
   };
 }
 
-function createFakeApi(initialSession: WalkthroughSessionState | null = null) {
+function createFakeApi(
+  initialSession: WalkthroughSessionState | null = null,
+  initialNavState: BrowserNavigationState = {
+    url: initialSession?.liveUrl ?? '',
+    canGoBack: false,
+    canGoForward: false,
+    isLoading: false,
+  },
+) {
   let updateListener: ((state: WalkthroughSessionState) => void) | null = null;
+  let navListener: ((state: BrowserNavigationState) => void) | null = null;
 
   const api: GlassboxApi = {
     getActiveSession: vi.fn(async () => initialSession),
@@ -153,6 +162,9 @@ function createFakeApi(initialSession: WalkthroughSessionState | null = null) {
     sendStepErrorToAgent: vi.fn(async () => {
       throw new Error('sendStepErrorToAgent not stubbed');
     }),
+    clearStepError: vi.fn(async () => {
+      throw new Error('clearStepError not stubbed');
+    }),
     endSession: vi.fn(async () => {
       throw new Error('endSession not stubbed');
     }),
@@ -162,18 +174,32 @@ function createFakeApi(initialSession: WalkthroughSessionState | null = null) {
     listProjects: vi.fn(async () => []),
     upsertProject: vi.fn(async () => []),
     removeProject: vi.fn(async () => []),
+    readRepoConfig: vi.fn(async () => null),
     listPullRequests: vi.fn(async () => []),
     launchPullRequest: vi.fn(async () => {
       throw new Error('launchPullRequest not stubbed');
     }),
     getActivePrLaunch: vi.fn(async () => null),
     cleanupPrWorktree: vi.fn(async () => null),
+    getBrowserNavigationState: vi.fn(async () => initialNavState),
+    onBrowserNavigationUpdate: vi.fn((cb) => {
+      navListener = cb;
+      return () => {
+        if (navListener === cb) navListener = null;
+      };
+    }),
+    browserGoBack: vi.fn(async () => undefined),
+    browserGoForward: vi.fn(async () => undefined),
+    browserReload: vi.fn(async () => undefined),
   };
 
   return {
     api,
     emitSessionUpdate(next: WalkthroughSessionState) {
       updateListener?.(next);
+    },
+    emitNavUpdate(next: BrowserNavigationState) {
+      navListener?.(next);
     },
   };
 }
@@ -440,6 +466,42 @@ describe('Glassbox Renderer App', () => {
     await user.click(sendErrBtn);
 
     expect(api.sendStepErrorToAgent).toHaveBeenCalledWith('sess-1', 1);
+  });
+
+  it('calls clearStepError and removes the error banner when clicking Clear error', async () => {
+    const user = userEvent.setup();
+    const session = makeSession({ currentStepIndex: 1 });
+    session.steps[1] = {
+      spec: session.plan.steps[1]!,
+      status: 'failed',
+      error: 'Timeout waiting for [label="Promo code"]',
+    };
+
+    const clearedSession = structuredClone(session);
+    clearedSession.steps[1] = {
+      spec: clearedSession.plan.steps[1]!,
+      status: 'pending',
+    };
+
+    const { api } = createFakeApi(session);
+    vi.mocked(api.clearStepError).mockResolvedValue(clearedSession);
+
+    render(<App api={api} />);
+
+    expect(
+      await screen.findByText('Timeout waiting for [label="Promo code"]'),
+    ).toBeInTheDocument();
+
+    const clearErrBtn = screen.getByRole('button', { name: /clear error/i });
+    await user.click(clearErrBtn);
+
+    expect(api.clearStepError).toHaveBeenCalledWith('sess-1', 1);
+
+    await waitFor(() => {
+      expect(
+        screen.queryByText('Timeout waiting for [label="Promo code"]'),
+      ).not.toBeInTheDocument();
+    });
   });
 
   it('calls boundary API for Run next step, Replay from Step 1, Reset session, End walkthrough, and Go URL', async () => {
@@ -779,5 +841,248 @@ describe('Glassbox Renderer App', () => {
     expect(await screen.findByText('Add checkout promo validation')).toBeInTheDocument();
     expect(container.querySelector('.gb-brand svg[aria-hidden="true"]')).toBeInTheDocument();
     expect(container.querySelector('.gb-empty-state')).not.toBeInTheDocument();
+  });
+
+  it('renders Back, Forward, and Reload buttons, syncs URL on nav updates, and invokes navigation APIs', async () => {
+    const user = userEvent.setup();
+    const session = makeSession();
+    const { api, emitNavUpdate } = createFakeApi(session, {
+      url: 'http://localhost:3000/checkout',
+      canGoBack: false,
+      canGoForward: false,
+      isLoading: false,
+    });
+
+    render(<App api={api} />);
+
+    const backBtn = await screen.findByRole('button', { name: /^back$/i });
+    const forwardBtn = screen.getByRole('button', { name: /^forward$/i });
+    const reloadBtn = screen.getByRole('button', { name: /^reload$/i });
+    const urlInput = screen.getByRole('textbox', { name: /browser url/i }) as HTMLInputElement;
+
+    await waitFor(() => {
+      expect(urlInput.value).toBe('http://localhost:3000/checkout');
+    });
+    expect(backBtn).toBeDisabled();
+    expect(forwardBtn).toBeDisabled();
+    expect(reloadBtn).toBeEnabled();
+
+    act(() => {
+      emitNavUpdate({
+        url: 'http://localhost:3000/orders/1',
+        canGoBack: true,
+        canGoForward: true,
+        isLoading: true,
+      });
+    });
+
+    await waitFor(() => {
+      expect(urlInput.value).toBe('http://localhost:3000/orders/1');
+      expect(backBtn).toBeEnabled();
+      expect(forwardBtn).toBeEnabled();
+    });
+    expect(screen.getByRole('button', { name: /stop loading/i })).toBeInTheDocument();
+
+    // Clicking Stop loading while isLoading calls browserReload
+    await user.click(screen.getByRole('button', { name: /stop loading/i }));
+    expect(api.browserReload).toHaveBeenCalledTimes(1);
+
+    // Finish loading -> Reload button returns
+    act(() => {
+      emitNavUpdate({
+        url: 'http://localhost:3000/orders/1',
+        canGoBack: true,
+        canGoForward: true,
+        isLoading: false,
+      });
+    });
+
+    await user.click(backBtn);
+    expect(api.browserGoBack).toHaveBeenCalledTimes(1);
+
+    await user.click(forwardBtn);
+    expect(api.browserGoForward).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole('button', { name: /^reload$/i }));
+    expect(api.browserReload).toHaveBeenCalledTimes(2);
+
+    // Do not clobber URL input while user is actively editing it
+    await user.click(urlInput);
+    await user.clear(urlInput);
+    await user.type(urlInput, 'http://localhost:3000/typing');
+    act(() => {
+      emitNavUpdate({
+        url: 'http://localhost:3000/background-nav',
+        canGoBack: true,
+        canGoForward: false,
+        isLoading: false,
+      });
+    });
+    expect(urlInput.value).toBe('http://localhost:3000/typing');
+  });
+
+  it('handles mouse side buttons 3/4 and keyboard shortcuts in live mode without hijacking editable inputs', async () => {
+    const user = userEvent.setup();
+    const session = makeSession();
+    const { api } = createFakeApi(session, {
+      url: 'http://localhost:3000/checkout',
+      canGoBack: true,
+      canGoForward: true,
+      isLoading: false,
+    });
+
+    render(<App api={api} />);
+    await screen.findByRole('button', { name: /^back$/i });
+
+    fireEvent.mouseUp(window, { button: 3 });
+    expect(api.browserGoBack).toHaveBeenCalledTimes(1);
+
+    fireEvent.mouseUp(window, { button: 4 });
+    expect(api.browserGoForward).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true });
+    expect(api.browserGoBack).toHaveBeenCalledTimes(2);
+
+    fireEvent.keyDown(window, { key: 'ArrowRight', altKey: true });
+    expect(api.browserGoForward).toHaveBeenCalledTimes(2);
+
+    fireEvent.keyDown(window, { key: 'F5' });
+    expect(api.browserReload).toHaveBeenCalledTimes(1);
+
+    // Shortcuts inside editable inputs must NOT navigate away
+    const chatInput = screen.getByRole('textbox', { name: /message agent/i });
+    await user.click(chatInput);
+    fireEvent.keyDown(chatInput, { key: 'ArrowLeft', altKey: true });
+    fireEvent.keyDown(chatInput, { key: 'F5' });
+
+    expect(api.browserGoBack).toHaveBeenCalledTimes(2);
+    expect(api.browserReload).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the Guided Tour open on Step 7 when switching from Step 6 to Code Walkthrough even if Diagram & Chat was previously open, and finishes only on Step 7 interaction or Finish', async () => {
+    const user = userEvent.setup();
+    const baseSession = makeSession({ currentStepIndex: 0 });
+    const session: WalkthroughSessionState = {
+      ...baseSession,
+      plan: {
+        ...baseSession.plan,
+        prRef: 'demo/express-checkout',
+      },
+      codeWalkthrough: {
+        plan: {
+          title: 'Checkout Diff',
+          summary: 'Adds promo validation.',
+          stops: [
+            {
+              id: 'stop-1',
+              title: 'Validate promo code',
+              tag: 'key-change',
+              summary: 'Normalizes promo input.',
+              hunks: [{ file: 'src/server/routes/promo.ts', startLine: 10, endLine: 13 }],
+            },
+          ],
+        },
+        stops: [
+          {
+            id: 'stop-1',
+            title: 'Validate promo code',
+            tag: 'key-change',
+            summary: 'Normalizes promo input.',
+            hunks: [
+              {
+                file: 'src/server/routes/promo.ts',
+                status: 'modified',
+                startLine: 10,
+                endLine: 13,
+                source: 'git-diff',
+                hunks: [
+                  {
+                    header: '@@ -10,2 +10,3 @@',
+                    oldStart: 10,
+                    oldLines: 2,
+                    newStart: 10,
+                    newLines: 3,
+                    lines: [
+                      { type: 'context', content: 'function applyPromo(code) {', oldLine: 10, newLine: 10 },
+                      { type: 'add', content: '  return code.trim().toUpperCase();', newLine: 11 },
+                      { type: 'context', content: '}', oldLine: 11, newLine: 12 },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+        selectedStopIndex: 0,
+        reviewedStopIds: [],
+        uncoveredFiles: [],
+        coverage: { totalFiles: 1, coveredFiles: 1 },
+      },
+    };
+
+    const { api } = createFakeApi(session);
+    vi.mocked(api.postUserMessage).mockImplementation(async (_sid, text) => ({
+      id: `msg-${text}`,
+      sender: 'user',
+      text,
+      timestamp: 1_700_000_001_000,
+    }));
+
+    render(<App api={api} tourAutoAdvanceDelayMs={0} />);
+
+    // Pre-open Diagram & Chat in Code Walkthrough, then switch back to Live before starting the tour
+    await user.click(await screen.findByRole('tab', { name: /code walkthrough/i }));
+    const diagramChatBtn = screen.getByRole('button', { name: /diagram & chat/i });
+    await user.click(diagramChatBtn);
+    expect(diagramChatBtn).toHaveAttribute('aria-expanded', 'true');
+    await user.click(screen.getByRole('tab', { name: /live walkthrough/i }));
+
+    // Start Guided Tour, step to Step 5 (agent-chat), trigger off-script chat, then advance to Step 6 (code-tab)
+    await user.click(screen.getByRole('button', { name: /guided tour/i }));
+    const dialog = await screen.findByRole('dialog', { name: /glassbox guided tour/i });
+
+    await user.click(within(dialog).getByRole('button', { name: /go to step 5: chat live with the agent/i }));
+    expect(within(dialog).getByText('GUIDED TOUR · STEP 5 OF 7')).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole('button', { name: /try: "test invalid promo"/i }));
+    expect(await screen.findByText('test invalid promo')).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole('button', { name: /^next$/i }));
+    expect(within(dialog).getByText('GUIDED TOUR · STEP 6 OF 7')).toBeInTheDocument();
+
+    // Switch to Code Walkthrough in Step 6 -> Step 7 must stay open & visible with the drawer closed
+    await user.click(screen.getByRole('tab', { name: /code walkthrough/i }));
+    await waitFor(() => {
+      expect(within(dialog).getByText('GUIDED TOUR · STEP 7 OF 7')).toBeInTheDocument();
+    });
+    expect(within(dialog).getByText('Select lines like GitHub')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /diagram & chat/i })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+
+    // Interacting with a diff line in Step 7 opens Diagram & Chat with prefilled line reference and finishes the tour
+    await user.click(screen.getByRole('button', { name: 'Select line 11' }));
+    await user.click(screen.getByRole('button', { name: /ask agent about l11/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: /glassbox guided tour/i })).not.toBeInTheDocument();
+    });
+    const cwChatInput = (await screen.findByRole('textbox', {
+      name: /message agent/i,
+    })) as HTMLTextAreaElement;
+    expect(cwChatInput.value).toContain('Regarding src/server/routes/promo.ts:L11:');
+
+    // Re-open the tour after Step 7 left the drawer open: advancing Step 6 -> Step 7 via Next still stays open and closes on Finish
+    await user.click(screen.getByRole('button', { name: /guided tour/i }));
+    const secondDialog = await screen.findByRole('dialog', { name: /glassbox guided tour/i });
+    await user.click(
+      within(secondDialog).getByRole('button', { name: /go to step 6: switch to code walkthrough/i }),
+    );
+    await user.click(within(secondDialog).getByRole('button', { name: /^next$/i }));
+    await waitFor(() => {
+      expect(within(secondDialog).getByText('GUIDED TOUR · STEP 7 OF 7')).toBeInTheDocument();
+    });
+    await user.click(within(secondDialog).getByRole('button', { name: /^finish$/i }));
+    expect(screen.queryByRole('dialog', { name: /glassbox guided tour/i })).not.toBeInTheDocument();
   });
 });

@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import type { BrowserNavigationState } from '../core/navigation-gestures.js';
 import type { ChatMessage, WalkthroughSessionState } from '../core/types.js';
 import type { ProjectLauncherConfig, RemotePrSummary } from '../launcher/index.js';
 import type {
@@ -48,6 +49,9 @@ const api: GlassboxApi = {
   sendStepErrorToAgent: (sessionId: string, stepIndex: number): Promise<ChatMessage> =>
     ipcRenderer.invoke('glassbox:send-step-error', sessionId, stepIndex),
 
+  clearStepError: (sessionId: string, stepIndex?: number): Promise<WalkthroughSessionState> =>
+    ipcRenderer.invoke('glassbox:clear-step-error', sessionId, stepIndex),
+
   endSession: (sessionId: string) => ipcRenderer.invoke('glassbox:end-session', sessionId),
 
   resetBrowserSession: () => ipcRenderer.invoke('glassbox:reset-browser-session'),
@@ -65,6 +69,9 @@ const api: GlassboxApi = {
   removeProject: (projectId: string) =>
     ipcRenderer.invoke('glassbox:remove-project', projectId),
 
+  readRepoConfig: (localPath: string) =>
+    ipcRenderer.invoke('glassbox:read-repo-config', localPath),
+
   listPullRequests: (projectId: string, search?: string) =>
     ipcRenderer.invoke('glassbox:list-pull-requests', projectId, search),
 
@@ -75,6 +82,28 @@ const api: GlassboxApi = {
 
   cleanupPrWorktree: (launchId: string) =>
     ipcRenderer.invoke('glassbox:cleanup-pr-worktree', launchId),
+
+  fetchLinkPreview: (url: string) => ipcRenderer.invoke('glassbox:fetch-link-preview', url),
+
+  openExternalUrl: (url: string) => ipcRenderer.invoke('glassbox:open-external-url', url),
+
+  getBrowserNavigationState: () => ipcRenderer.invoke('glassbox:get-browser-nav-state'),
+
+  onBrowserNavigationUpdate: (listener: (state: BrowserNavigationState) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, state: BrowserNavigationState) => {
+      listener(state);
+    };
+    ipcRenderer.on('glassbox:browser-nav-update', handler);
+    return () => {
+      ipcRenderer.removeListener('glassbox:browser-nav-update', handler);
+    };
+  },
+
+  browserGoBack: () => ipcRenderer.invoke('glassbox:browser-go-back'),
+
+  browserGoForward: () => ipcRenderer.invoke('glassbox:browser-go-forward'),
+
+  browserReload: () => ipcRenderer.invoke('glassbox:browser-reload'),
 };
 
 contextBridge.exposeInMainWorld('glassbox', api);

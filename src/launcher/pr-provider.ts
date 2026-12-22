@@ -2,21 +2,23 @@ import { execFile as nodeExecFile } from 'node:child_process';
 import { z } from 'zod';
 import { RepoSlugSchema } from './project-config.js';
 
-export type PrProviderKind = 'github' | 'jira';
+export const PrProviderKindSchema = z.enum(['github', 'jira']);
+export type PrProviderKind = z.infer<typeof PrProviderKindSchema>;
 
-export interface RemotePrSummary {
-  id: string;
-  number: number;
-  title: string;
-  author: string;
-  headRefName: string;
-  baseRefName: string;
-  url: string;
-  state: string;
-  isDraft: boolean;
-  updatedAt: string;
-  source: PrProviderKind;
-}
+export const RemotePrSummarySchema = z.object({
+  id: z.string().trim().min(1),
+  number: z.number().int().positive(),
+  title: z.string(),
+  author: z.string(),
+  headRefName: z.string().trim().min(1),
+  baseRefName: z.string().trim().min(1),
+  url: z.string().trim().min(1),
+  state: z.string(),
+  isDraft: z.boolean(),
+  updatedAt: z.string(),
+  source: PrProviderKindSchema,
+});
+export type RemotePrSummary = z.infer<typeof RemotePrSummarySchema>;
 
 export interface ListPrsOptions {
   limit?: number;

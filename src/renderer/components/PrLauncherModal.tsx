@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type {
   AgentCliKind,
   LaunchedPrSession,
   ProjectLauncherConfig,
   RemotePrSummary,
 } from '../../launcher/index.js';
+import { useI18n } from '../i18n/context.js';
 import type { GlassboxApi } from '../ipc-types.js';
 
 export interface PrLauncherModalProps {
@@ -24,6 +25,7 @@ interface ProjectFormState {
   appUrl: string;
   agentCli: AgentCliKind;
   customAgentCmd: string;
+  worktreeBaseDir?: string;
 }
 
 const EMPTY_FORM: ProjectFormState = {
@@ -35,12 +37,12 @@ const EMPTY_FORM: ProjectFormState = {
   customAgentCmd: '',
 };
 
-const AGENT_CLI_OPTIONS: Array<{ value: AgentCliKind; label: string }> = [
-  { value: 'claude', label: 'Claude Code (claude)' },
-  { value: 'opencode', label: 'OpenCode (opencode)' },
-  { value: 'agy', label: 'Antigravity (agy)' },
-  { value: 'codex', label: 'Codex (codex)' },
-  { value: 'custom', label: 'Custom CLI' },
+const AGENT_CLI_VALUES: readonly AgentCliKind[] = [
+  'claude',
+  'opencode',
+  'agy',
+  'codex',
+  'custom',
 ];
 
 function createProjectId(repo: string): string {
@@ -57,6 +59,7 @@ export function PrLauncherModal({
   onClose,
   onLaunched,
 }: PrLauncherModalProps) {
+  const { t } = useI18n();
   const formIdPrefix = useId();
   const [tab, setTab] = useState<LauncherTab>('prs');
   const [projects, setProjects] = useState<ProjectLauncherConfig[]>([]);
@@ -72,10 +75,12 @@ export function PrLauncherModal({
   const [savingProject, setSavingProject] = useState(false);
 
   const prRequestSeq = useRef(0);
+  const repoConfigReqSeq = useRef(0);
+  const agentCliTouchedRef = useRef(false);
 
   const loadPullRequests = useCallback(
-    async (projectId: string, query: string) => {
-      if (!api || !projectId) {
+    async (projectId: string) => {
+      if (!api?.listPullRequests || !projectId) {
         setPrs([]);
         return;
       }
@@ -83,24 +88,24 @@ export function PrLauncherModal({
       setLoadingPrs(true);
       setPrError(null);
       try {
-        const result = await api.listPullRequests(projectId, query.trim() || undefined);
+        const result = await api.listPullRequests(projectId);
         if (reqId !== prRequestSeq.current) return;
         setPrs(result);
       } catch (err) {
         if (reqId !== prRequestSeq.current) return;
         setPrs([]);
-        setPrError(err instanceof Error ? err.message : 'Failed to load pull requests.');
+        setPrError(err instanceof Error ? err.message : t.prLauncher.loadPrsErrorFallback);
       } finally {
         if (reqId === prRequestSeq.current) {
           setLoadingPrs(false);
         }
       }
     },
-    [api],
+    [api, t.prLauncher.loadPrsErrorFallback],
   );
 
   useEffect(() => {
-    if (!open || !api) return;
+    if (!open || !api?.listProjects) return;
     let active = true;
     setPrError(null);
     setProjectError(null);
@@ -117,23 +122,74 @@ export function PrLauncherModal({
       })
       .catch((err) => {
         if (!active) return;
-        setPrError(err instanceof Error ? err.message : 'Failed to load projects.');
+        setPrError(err instanceof Error ? err.message : t.prLauncher.loadProjectsErrorFallback);
       });
 
     return () => {
       active = false;
     };
-  }, [open, api]);
+  }, [open, api, t.prLauncher.loadProjectsErrorFallback]);
 
   useEffect(() => {
-    if (!open || tab !== 'prs' || !selectedProjectId) return;
-    void loadPullRequests(selectedProjectId, search);
-  }, [open, tab, selectedProjectId, search, loadPullRequests]);
+    if (!open || !selectedProjectId) return;
+    void loadPullRequests(selectedProjectId);
+  }, [open, selectedProjectId, loadPullRequests]);
+
+  const filteredPrs = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    if (!query) return prs;
+    const normalizedNum = query.startsWith('#') ? query.slice(1) : query;
+    return prs.filter(
+      (pr) =>
+        pr.title.toLowerCase().includes(query) ||
+        pr.author.toLowerCase().includes(query) ||
+        pr.headRefName.toLowerCase().includes(query) ||
+        pr.baseRefName.toLowerCase().includes(query) ||
+        (normalizedNum.length > 0 && String(pr.number).includes(normalizedNum)),
+    );
+  }, [prs, search]);
 
   if (!open) return null;
 
+  const resetForm = () => {
+    repoConfigReqSeq.current += 1;
+    agentCliTouchedRef.current = false;
+    setForm(EMPTY_FORM);
+  };
+
+  const handleLocalPathBlur = () => {
+    if (form.id || !api?.readRepoConfig) return;
+    const targetPath = form.localPath.trim();
+    if (!targetPath) return;
+
+    const reqId = ++repoConfigReqSeq.current;
+    void api
+      .readRepoConfig(targetPath)
+      .then((defaults) => {
+        if (!defaults || reqId !== repoConfigReqSeq.current) return;
+        setForm((prev) => {
+          if (prev.id || prev.localPath.trim() !== targetPath) {
+            return prev;
+          }
+          return {
+            ...prev,
+            repo: prev.repo.trim() ? prev.repo : (defaults.repo ?? prev.repo),
+            devCommand: prev.devCommand.trim()
+              ? prev.devCommand
+              : (defaults.devCommand ?? prev.devCommand),
+            appUrl: prev.appUrl.trim() ? prev.appUrl : (defaults.appUrl ?? prev.appUrl),
+            agentCli:
+              !agentCliTouchedRef.current && defaults.agentCli
+                ? defaults.agentCli
+                : prev.agentCli,
+          };
+        });
+      })
+      .catch(() => undefined);
+  };
+
   const handleLaunch = async (pr: RemotePrSummary) => {
-    if (!api || !selectedProjectId) return;
+    if (!api?.launchPullRequest || !selectedProjectId) return;
     setLaunchingPrId(pr.id);
     setPrError(null);
     try {
@@ -141,7 +197,7 @@ export function PrLauncherModal({
       onLaunched(launched);
       onClose();
     } catch (err) {
-      setPrError(err instanceof Error ? err.message : 'Failed to launch PR walkthrough.');
+      setPrError(err instanceof Error ? err.message : t.prLauncher.launchPrErrorFallback);
     } finally {
       setLaunchingPrId(null);
     }
@@ -149,11 +205,17 @@ export function PrLauncherModal({
 
   const handleSaveProject = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!api) return;
+    if (!api?.upsertProject) return;
     const repo = form.repo.trim();
     const localPath = form.localPath.trim();
     if (!repo || !localPath) {
-      setProjectError('Repository (owner/name) and local path are required.');
+      setProjectError(t.prLauncher.repoAndPathRequiredError);
+      return;
+    }
+
+    const trimmedCustomCmd = form.customAgentCmd.trim();
+    if (form.agentCli === 'custom' && !trimmedCustomCmd) {
+      setProjectError(t.prLauncher.customAgentCmdRequiredError);
       return;
     }
 
@@ -167,22 +229,22 @@ export function PrLauncherModal({
         devCommand: form.devCommand.trim() || undefined,
         appUrl: form.appUrl.trim() || undefined,
         agentCli: form.agentCli,
-        customAgentCmd:
-          form.agentCli === 'custom' ? form.customAgentCmd.trim() || undefined : undefined,
+        customAgentCmd: form.agentCli === 'custom' ? trimmedCustomCmd : undefined,
+        worktreeBaseDir: form.worktreeBaseDir?.trim() || undefined,
       };
       const updated = await api.upsertProject(payload);
       setProjects(updated);
       setSelectedProjectId(payload.id);
-      setForm(EMPTY_FORM);
+      resetForm();
     } catch (err) {
-      setProjectError(err instanceof Error ? err.message : 'Failed to save project.');
+      setProjectError(err instanceof Error ? err.message : t.prLauncher.saveProjectErrorFallback);
     } finally {
       setSavingProject(false);
     }
   };
 
   const handleDeleteProject = async (projectId: string) => {
-    if (!api) return;
+    if (!api?.removeProject) return;
     setProjectError(null);
     try {
       const updated = await api.removeProject(projectId);
@@ -191,10 +253,10 @@ export function PrLauncherModal({
         prev === projectId ? (updated[0]?.id ?? '') : prev,
       );
       if (form.id === projectId) {
-        setForm(EMPTY_FORM);
+        resetForm();
       }
     } catch (err) {
-      setProjectError(err instanceof Error ? err.message : 'Failed to delete project.');
+      setProjectError(err instanceof Error ? err.message : t.prLauncher.deleteProjectErrorFallback);
     }
   };
 
@@ -211,12 +273,12 @@ export function PrLauncherModal({
         className="gb-modal gb-pr-modal"
         role="dialog"
         aria-modal="true"
-        aria-label="Remote PR Launcher"
+        aria-label={t.prLauncher.dialogAriaLabel}
       >
         <div className="gb-modal-header">
           <div className="gb-pr-modal-title-row">
-            <span>Remote PR Launcher</span>
-            <div className="gb-pr-tabs" role="tablist" aria-label="PR launcher sections">
+            <span>{t.prLauncher.title}</span>
+            <div className="gb-pr-tabs" role="tablist" aria-label={t.prLauncher.tabsAriaLabel}>
               <button
                 type="button"
                 role="tab"
@@ -224,7 +286,7 @@ export function PrLauncherModal({
                 className={`gb-btn gb-btn--sm ${tab === 'prs' ? 'gb-btn--primary' : ''}`}
                 onClick={() => setTab('prs')}
               >
-                Pull Requests
+                {t.prLauncher.pullRequestsTab}
               </button>
               <button
                 type="button"
@@ -233,12 +295,12 @@ export function PrLauncherModal({
                 className={`gb-btn gb-btn--sm ${tab === 'projects' ? 'gb-btn--primary' : ''}`}
                 onClick={() => setTab('projects')}
               >
-                Projects
+                {t.prLauncher.projectsTab}
               </button>
             </div>
           </div>
           <button type="button" className="gb-btn gb-btn--sm" onClick={onClose}>
-            Close
+            {t.prLauncher.closeButton}
           </button>
         </div>
 
@@ -246,20 +308,20 @@ export function PrLauncherModal({
           {tab === 'prs' ? (
             projects.length === 0 ? (
               <div className="gb-pr-empty">
-                <p>No projects configured yet. Add a project to browse open GitHub pull requests.</p>
+                <p>{t.prLauncher.noProjectsPrompt}</p>
                 <button
                   type="button"
                   className="gb-btn gb-btn--primary"
                   onClick={() => setTab('projects')}
                 >
-                  Add project
+                  {t.prLauncher.addProjectButton}
                 </button>
               </div>
             ) : (
               <>
                 <div className="gb-pr-toolbar">
                   <select
-                    aria-label="Project"
+                    aria-label={t.prLauncher.projectSelectAriaLabel}
                     className="gb-pr-select"
                     value={selectedProjectId}
                     onChange={(e) => setSelectedProjectId(e.target.value)}
@@ -272,9 +334,9 @@ export function PrLauncherModal({
                   </select>
                   <input
                     type="text"
-                    aria-label="Search pull requests"
+                    aria-label={t.prLauncher.searchPrsAriaLabel}
                     className="gb-pr-input"
-                    placeholder="Search by #number, title, author, or branch…"
+                    placeholder={t.prLauncher.searchPrsPlaceholder}
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                   />
@@ -283,10 +345,10 @@ export function PrLauncherModal({
                     className="gb-btn gb-btn--sm"
                     disabled={loadingPrs || !selectedProjectId}
                     onClick={() => {
-                      void loadPullRequests(selectedProjectId, search);
+                      void loadPullRequests(selectedProjectId);
                     }}
                   >
-                    Refresh
+                    {t.prLauncher.refreshButton}
                   </button>
                 </div>
 
@@ -297,19 +359,25 @@ export function PrLauncherModal({
                 ) : null}
 
                 {loadingPrs && prs.length === 0 ? (
-                  <div className="gb-pr-empty">Loading open pull requests…</div>
-                ) : prs.length === 0 && !prError ? (
-                  <div className="gb-pr-empty">No open pull requests found.</div>
+                  <div className="gb-pr-empty">{t.prLauncher.loadingPrs}</div>
+                ) : filteredPrs.length === 0 && !prError ? (
+                  <div className="gb-pr-empty">
+                    {prs.length === 0
+                      ? t.prLauncher.noOpenPrsFound
+                      : t.prLauncher.noMatchingPrsFound}
+                  </div>
                 ) : (
                   <ul className="gb-pr-list">
-                    {prs.map((pr) => (
+                    {filteredPrs.map((pr) => (
                       <li key={pr.id} className="gb-pr-item">
                         <div className="gb-pr-item-main">
                           <div className="gb-pr-item-title-row">
                             <span className="gb-pr-number">#{pr.number}</span>
                             <span className="gb-pr-title">{pr.title}</span>
                             {pr.isDraft ? (
-                              <span className="gb-pr-badge gb-pr-badge--draft">Draft</span>
+                              <span className="gb-pr-badge gb-pr-badge--draft">
+                                {t.prLauncher.draftBadge}
+                              </span>
                             ) : null}
                           </div>
                           <div className="gb-pr-meta">
@@ -328,7 +396,9 @@ export function PrLauncherModal({
                             void handleLaunch(pr);
                           }}
                         >
-                          {launchingPrId === pr.id ? 'Launching…' : 'Launch Walkthrough'}
+                          {launchingPrId === pr.id
+                            ? t.prLauncher.launchingButton
+                            : t.prLauncher.launchWalkthroughButton}
                         </button>
                       </li>
                     ))}
@@ -339,9 +409,9 @@ export function PrLauncherModal({
           ) : (
             <div className="gb-pr-projects-layout">
               <div className="gb-pr-projects-list-wrap">
-                <div className="gb-section-label">Configured projects</div>
+                <div className="gb-section-label">{t.prLauncher.configuredProjectsHeading}</div>
                 {projects.length === 0 ? (
-                  <p className="gb-pr-muted">No saved projects yet.</p>
+                  <p className="gb-pr-muted">{t.prLauncher.noSavedProjects}</p>
                 ) : (
                   <ul className="gb-pr-list">
                     {projects.map((project) => (
@@ -362,6 +432,9 @@ export function PrLauncherModal({
                             type="button"
                             className="gb-btn gb-btn--sm"
                             onClick={() => {
+                              repoConfigReqSeq.current += 1;
+                              agentCliTouchedRef.current = true;
+                              setProjectError(null);
                               setForm({
                                 id: project.id,
                                 repo: project.repo,
@@ -370,10 +443,11 @@ export function PrLauncherModal({
                                 appUrl: project.appUrl ?? '',
                                 agentCli: project.agentCli,
                                 customAgentCmd: project.customAgentCmd ?? '',
+                                worktreeBaseDir: project.worktreeBaseDir,
                               });
                             }}
                           >
-                            Edit
+                            {t.prLauncher.editButton}
                           </button>
                           <button
                             type="button"
@@ -382,7 +456,7 @@ export function PrLauncherModal({
                               void handleDeleteProject(project.id);
                             }}
                           >
-                            Delete
+                            {t.prLauncher.deleteButton}
                           </button>
                         </div>
                       </li>
@@ -393,7 +467,7 @@ export function PrLauncherModal({
 
               <form className="gb-pr-form" onSubmit={handleSaveProject}>
                 <div className="gb-section-label">
-                  {form.id ? 'Edit project' : 'Add project'}
+                  {form.id ? t.prLauncher.editProjectHeading : t.prLauncher.addProjectHeading}
                 </div>
 
                 {projectError ? (
@@ -403,25 +477,26 @@ export function PrLauncherModal({
                 ) : null}
 
                 <label className="gb-pr-field" htmlFor={`${formIdPrefix}-repo`}>
-                  <span>Repository (owner/name)</span>
+                  <span>{t.prLauncher.repoLabel}</span>
                   <input
                     id={`${formIdPrefix}-repo`}
                     type="text"
                     className="gb-pr-input"
-                    placeholder="acme/webapp"
+                    placeholder={t.prLauncher.repoPlaceholder}
                     value={form.repo}
                     onChange={(e) => setForm((prev) => ({ ...prev, repo: e.target.value }))}
                   />
                 </label>
 
                 <label className="gb-pr-field" htmlFor={`${formIdPrefix}-localPath`}>
-                  <span>Local path</span>
+                  <span>{t.prLauncher.localPathLabel}</span>
                   <input
                     id={`${formIdPrefix}-localPath`}
                     type="text"
                     className="gb-pr-input"
-                    placeholder="/path/to/repo"
+                    placeholder={t.prLauncher.localPathPlaceholder}
                     value={form.localPath}
+                    onBlur={handleLocalPathBlur}
                     onChange={(e) =>
                       setForm((prev) => ({ ...prev, localPath: e.target.value }))
                     }
@@ -429,12 +504,12 @@ export function PrLauncherModal({
                 </label>
 
                 <label className="gb-pr-field" htmlFor={`${formIdPrefix}-devCommand`}>
-                  <span>Dev command (optional)</span>
+                  <span>{t.prLauncher.devCommandLabel}</span>
                   <input
                     id={`${formIdPrefix}-devCommand`}
                     type="text"
                     className="gb-pr-input"
-                    placeholder="npm run dev"
+                    placeholder={t.prLauncher.devCommandPlaceholder}
                     value={form.devCommand}
                     onChange={(e) =>
                       setForm((prev) => ({ ...prev, devCommand: e.target.value }))
@@ -443,33 +518,34 @@ export function PrLauncherModal({
                 </label>
 
                 <label className="gb-pr-field" htmlFor={`${formIdPrefix}-appUrl`}>
-                  <span>App URL (optional)</span>
+                  <span>{t.prLauncher.appUrlLabel}</span>
                   <input
                     id={`${formIdPrefix}-appUrl`}
                     type="text"
                     className="gb-pr-input"
-                    placeholder="http://localhost:3000"
+                    placeholder={t.prLauncher.appUrlPlaceholder}
                     value={form.appUrl}
                     onChange={(e) => setForm((prev) => ({ ...prev, appUrl: e.target.value }))}
                   />
                 </label>
 
                 <label className="gb-pr-field" htmlFor={`${formIdPrefix}-agentCli`}>
-                  <span>Agent CLI</span>
+                  <span>{t.prLauncher.agentCliLabel}</span>
                   <select
                     id={`${formIdPrefix}-agentCli`}
                     className="gb-pr-select"
                     value={form.agentCli}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      agentCliTouchedRef.current = true;
                       setForm((prev) => ({
                         ...prev,
                         agentCli: e.target.value as AgentCliKind,
-                      }))
-                    }
+                      }));
+                    }}
                   >
-                    {AGENT_CLI_OPTIONS.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
+                    {AGENT_CLI_VALUES.map((value) => (
+                      <option key={value} value={value}>
+                        {t.prLauncher.agentCliOptions[value]}
                       </option>
                     ))}
                   </select>
@@ -477,12 +553,12 @@ export function PrLauncherModal({
 
                 {form.agentCli === 'custom' ? (
                   <label className="gb-pr-field" htmlFor={`${formIdPrefix}-customAgentCmd`}>
-                    <span>Custom agent command</span>
+                    <span>{t.prLauncher.customAgentCmdLabel}</span>
                     <input
                       id={`${formIdPrefix}-customAgentCmd`}
                       type="text"
                       className="gb-pr-input"
-                      placeholder="my-agent --prompt {prompt}"
+                      placeholder={t.prLauncher.customAgentCmdPlaceholder}
                       value={form.customAgentCmd}
                       onChange={(e) =>
                         setForm((prev) => ({ ...prev, customAgentCmd: e.target.value }))
@@ -497,15 +573,15 @@ export function PrLauncherModal({
                     className="gb-btn gb-btn--sm gb-btn--primary"
                     disabled={savingProject}
                   >
-                    {savingProject ? 'Saving…' : 'Save project'}
+                    {savingProject ? t.prLauncher.savingButton : t.prLauncher.saveProjectButton}
                   </button>
                   {form.id ? (
                     <button
                       type="button"
                       className="gb-btn gb-btn--sm"
-                      onClick={() => setForm(EMPTY_FORM)}
+                      onClick={resetForm}
                     >
-                      Cancel
+                      {t.prLauncher.cancelButton}
                     </button>
                   ) : null}
                 </div>

@@ -1,17 +1,19 @@
 // @vitest-environment jsdom
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { WalkthroughPlan, WalkthroughSessionState } from '../../src/core/types.js';
 import type {
   LaunchedPrSession,
   ProjectLauncherConfig,
   RemotePrSummary,
+  RepoGlassboxConfig,
 } from '../../src/launcher/index.js';
 import { App } from '../../src/renderer/App.js';
+import { fr } from '../../src/renderer/i18n/locales/fr.js';
 import type { GlassboxApi } from '../../src/renderer/ipc-types.js';
 
-function makeActiveSession(): WalkthroughSessionState {
+function makeActiveSession(overrides: Partial<WalkthroughPlan> = {}): WalkthroughSessionState {
   const plan: WalkthroughPlan = {
     title: 'Active walkthrough',
     baseUrl: 'http://localhost:3000',
@@ -23,6 +25,7 @@ function makeActiveSession(): WalkthroughSessionState {
         action: { type: 'goto', url: '/' },
       },
     ],
+    ...overrides,
   };
   return {
     sessionId: 'sess-live',
@@ -43,14 +46,75 @@ function makeFakeApi(opts?: {
   projects?: ProjectLauncherConfig[];
   prs?: RemotePrSummary[];
   activeLaunch?: LaunchedPrSession | null;
+  repoConfig?: RepoGlassboxConfig | null;
 }) {
   let projects = [...(opts?.projects ?? [])];
   const prs = opts?.prs ?? [];
   let activeLaunch = opts?.activeLaunch ?? null;
+  let sessionListener: ((state: WalkthroughSessionState) => void) | null = null;
+
+  const listProjects = vi.fn(async () => [...projects]);
+  const upsertProject = vi.fn(async (project: ProjectLauncherConfig) => {
+    const idx = projects.findIndex((p) => p.id === project.id);
+    projects =
+      idx >= 0
+        ? projects.map((p, i) => (i === idx ? project : p))
+        : [...projects, project];
+    return [...projects];
+  });
+  const removeProject = vi.fn(async (projectId: string) => {
+    projects = projects.filter((p) => p.id !== projectId);
+    return [...projects];
+  });
+  const readRepoConfig = vi.fn(async () => opts?.repoConfig ?? null);
+  const listPullRequests = vi.fn(async (_projectId: string, search?: string) => {
+    const q = search?.trim().toLowerCase() ?? '';
+    if (!q) return [...prs];
+    return prs.filter(
+      (pr) =>
+        pr.title.toLowerCase().includes(q) ||
+        pr.author.toLowerCase().includes(q) ||
+        pr.headRefName.toLowerCase().includes(q) ||
+        String(pr.number).includes(q.replace(/^#/, '')),
+    );
+  });
+  const launchPullRequest = vi.fn(async (projectId: string, pr: RemotePrSummary) => {
+    const project = projects.find((p) => p.id === projectId);
+    activeLaunch = {
+      launchId: `launch-${pr.number}`,
+      projectId,
+      repo: project?.repo ?? 'acme/webapp',
+      pr,
+      worktreePath: `/tmp/glassbox-worktrees/acme-webapp-pr-${pr.number}`,
+      appUrl: project?.appUrl,
+      status: 'running',
+      devServerRunning: Boolean(project?.devCommand),
+      agentRunning: true,
+      createdAt: 1_700_000_010_000,
+    };
+    return activeLaunch;
+  });
+  const getActivePrLaunch = vi.fn(async () => activeLaunch);
+  const cleanupPrWorktree = vi.fn(async () => {
+    if (!activeLaunch) return null;
+    const cleaned = {
+      ...activeLaunch,
+      status: 'cleaned' as const,
+      devServerRunning: false,
+      agentRunning: false,
+    };
+    activeLaunch = null;
+    return cleaned;
+  });
 
   const api: GlassboxApi = {
     getActiveSession: vi.fn(async () => opts?.session ?? null),
-    onSessionUpdate: vi.fn(() => () => undefined),
+    onSessionUpdate: vi.fn((cb) => {
+      sessionListener = cb;
+      return () => {
+        if (sessionListener === cb) sessionListener = null;
+      };
+    }),
     runNextStep: vi.fn(async () => {
       throw new Error('not stubbed');
     }),
@@ -81,68 +145,39 @@ function makeFakeApi(opts?: {
     sendStepErrorToAgent: vi.fn(async () => {
       throw new Error('not stubbed');
     }),
+    clearStepError: vi.fn(async () => makeActiveSession()),
     endSession: vi.fn(async () => makeActiveSession()),
     resetBrowserSession: vi.fn(async () => undefined),
     navigateBrowser: vi.fn(async () => undefined),
     setBrowserBounds: vi.fn(async () => undefined),
-    listProjects: vi.fn(async () => [...projects]),
-    upsertProject: vi.fn(async (project) => {
-      const idx = projects.findIndex((p) => p.id === project.id);
-      projects =
-        idx >= 0
-          ? projects.map((p, i) => (i === idx ? project : p))
-          : [...projects, project];
-      return [...projects];
-    }),
-    removeProject: vi.fn(async (projectId) => {
-      projects = projects.filter((p) => p.id !== projectId);
-      return [...projects];
-    }),
-    listPullRequests: vi.fn(async (_projectId, search) => {
-      const q = search?.trim().toLowerCase() ?? '';
-      if (!q) return [...prs];
-      return prs.filter(
-        (pr) =>
-          pr.title.toLowerCase().includes(q) ||
-          pr.author.toLowerCase().includes(q) ||
-          pr.headRefName.toLowerCase().includes(q) ||
-          String(pr.number).includes(q.replace(/^#/, '')),
-      );
-    }),
-    launchPullRequest: vi.fn(async (projectId, pr) => {
-      const project = projects.find((p) => p.id === projectId);
-      activeLaunch = {
-        launchId: `launch-${pr.number}`,
-        projectId,
-        repo: project?.repo ?? 'acme/webapp',
-        pr,
-        worktreePath: `/tmp/glassbox-worktrees/acme-webapp-pr-${pr.number}`,
-        appUrl: project?.appUrl,
-        status: 'running',
-        devServerRunning: Boolean(project?.devCommand),
-        agentRunning: true,
-        createdAt: 1_700_000_010_000,
-      };
-      return activeLaunch;
-    }),
-    getActivePrLaunch: vi.fn(async () => activeLaunch),
-    cleanupPrWorktree: vi.fn(async () => {
-      if (!activeLaunch) return null;
-      const cleaned = {
-        ...activeLaunch,
-        status: 'cleaned' as const,
-        devServerRunning: false,
-        agentRunning: false,
-      };
-      activeLaunch = null;
-      return cleaned;
-    }),
+    listProjects,
+    upsertProject,
+    removeProject,
+    readRepoConfig,
+    listPullRequests,
+    launchPullRequest,
+    getActivePrLaunch,
+    cleanupPrWorktree,
   };
 
-  return { api };
+  return {
+    api,
+    listPullRequests,
+    cleanupPrWorktree,
+    setActiveLaunch(next: LaunchedPrSession | null) {
+      activeLaunch = next;
+    },
+    emitSessionUpdate(next: WalkthroughSessionState) {
+      sessionListener?.(next);
+    },
+  };
 }
 
 describe('Remote PR Launcher UI', () => {
+  afterEach(() => {
+    window.localStorage?.clear?.();
+    document.documentElement.lang = 'en';
+  });
   it('opens modal via Open PR button, hides live WebContentsView while open, and restores visibility on close', async () => {
     const user = userEvent.setup();
     const { api } = makeFakeApi({ session: makeActiveSession() });
@@ -263,7 +298,7 @@ describe('Remote PR Launcher UI', () => {
       },
     ];
 
-    const { api } = makeFakeApi({ projects: [project], prs });
+    const { api, listPullRequests } = makeFakeApi({ projects: [project], prs });
     render(<App api={api} />);
 
     const topBar = screen.getByRole('banner');
@@ -276,8 +311,9 @@ describe('Remote PR Launcher UI', () => {
     expect(within(dialog).getByText('feat/promo')).toBeInTheDocument();
     expect(within(dialog).getByText('#58')).toBeInTheDocument();
     expect(within(dialog).getByText('Draft')).toBeInTheDocument();
+    expect(listPullRequests).toHaveBeenCalledTimes(1);
 
-    // Search filters PR list
+    // Search filters PR list locally without spawning gh pr list on every keystroke
     const searchInput = within(dialog).getByRole('textbox', { name: /search pull requests/i });
     await user.type(searchInput, 'promo');
 
@@ -285,18 +321,21 @@ describe('Remote PR Launcher UI', () => {
       expect(within(dialog).getByText('#42')).toBeInTheDocument();
       expect(within(dialog).queryByText('#58')).not.toBeInTheDocument();
     });
+    expect(listPullRequests).toHaveBeenCalledTimes(1);
 
     // Simulate gh error on refresh
-    vi.mocked(api.listPullRequests).mockRejectedValueOnce(
+    listPullRequests.mockRejectedValueOnce(
       new Error("GitHub CLI (gh) is not authenticated. Run 'gh auth login' and try again."),
     );
     await user.click(within(dialog).getByRole('button', { name: /refresh/i }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(/gh auth login/i);
+    expect(listPullRequests).toHaveBeenCalledTimes(2);
 
     // Clear search and refresh back to normal
     await user.clear(searchInput);
     await user.click(within(dialog).getByRole('button', { name: /refresh/i }));
     expect(await within(dialog).findByText('#42')).toBeInTheDocument();
+    expect(listPullRequests).toHaveBeenCalledTimes(3);
 
     // Launch walkthrough on PR #42
     const pr42Row = within(dialog).getByText('#42').closest('li')!;
@@ -319,5 +358,198 @@ describe('Remote PR Launcher UI', () => {
     await waitFor(() => {
       expect(screen.queryByTestId('worktree-status-strip')).not.toBeInTheDocument();
     });
+  });
+
+  it('validates customAgentCmd, preserves worktreeBaseDir on edit without injecting .glassbox.json defaults, and pre-fills on add', async () => {
+    const user = userEvent.setup();
+    const existingProject: ProjectLauncherConfig = {
+      id: 'proj-existing',
+      repo: 'acme/webapp',
+      localPath: '/srv/repos/webapp',
+      appUrl: 'http://localhost:3000',
+      agentCli: 'claude',
+      worktreeBaseDir: '/srv/custom-worktrees',
+    };
+
+    const { api } = makeFakeApi({
+      projects: [existingProject],
+      repoConfig: {
+        repo: 'acme/from-repo-json',
+        devCommand: 'pnpm dev',
+        appUrl: 'http://localhost:5173',
+        agentCli: 'codex',
+      },
+    });
+
+    render(<App api={api} />);
+
+    const topBar = await screen.findByRole('banner');
+    await user.click(within(topBar).getByRole('button', { name: /open pr/i }));
+    const dialog = await screen.findByRole('dialog', { name: /remote pr launcher/i });
+    await user.click(within(dialog).getByRole('tab', { name: /projects/i }));
+
+    // Edit existing project: devCommand stays empty, worktreeBaseDir is preserved on save
+    await user.click(within(dialog).getByRole('button', { name: /edit/i }));
+    const devCmdInput = within(dialog).getByLabelText(/dev command/i) as HTMLInputElement;
+    expect(devCmdInput.value).toBe('');
+
+    // Selecting custom without customAgentCmd shows validation error and blocks save
+    await user.selectOptions(within(dialog).getByLabelText(/agent cli/i), 'custom');
+    await user.type(within(dialog).getByLabelText(/custom agent command/i), '   ');
+    await user.click(within(dialog).getByRole('button', { name: /save project/i }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(/custom agent command/i);
+    expect(api.upsertProject).not.toHaveBeenCalled();
+
+    // Fill custom command and save -> worktreeBaseDir preserved
+    await user.clear(within(dialog).getByLabelText(/custom agent command/i));
+    await user.type(within(dialog).getByLabelText(/custom agent command/i), 'my-cli --run');
+    await user.click(within(dialog).getByRole('button', { name: /save project/i }));
+
+    await waitFor(() => {
+      expect(api.upsertProject).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'proj-existing',
+          agentCli: 'custom',
+          customAgentCmd: 'my-cli --run',
+          worktreeBaseDir: '/srv/custom-worktrees',
+          devCommand: undefined,
+        }),
+      );
+    });
+
+    // Adding a new project pre-fills empty fields from .glassbox.json on localPath blur
+    const localPathInput = within(dialog).getByLabelText(/local path/i);
+    await user.type(localPathInput, '/srv/repos/new-app');
+    fireEvent.blur(localPathInput);
+
+    await waitFor(() => {
+      expect(api.readRepoConfig).toHaveBeenCalledWith('/srv/repos/new-app');
+      expect((within(dialog).getByLabelText(/repository/i) as HTMLInputElement).value).toBe(
+        'acme/from-repo-json',
+      );
+      expect((within(dialog).getByLabelText(/dev command/i) as HTMLInputElement).value).toBe(
+        'pnpm dev',
+      );
+      expect((within(dialog).getByLabelText(/app url/i) as HTMLInputElement).value).toBe(
+        'http://localhost:5173',
+      );
+      expect((within(dialog).getByLabelText(/agent cli/i) as HTMLSelectElement).value).toBe(
+        'codex',
+      );
+    });
+  });
+
+  it('handles cleanupPrWorktree rejection safely, re-reads getActivePrLaunch, and refreshes devServerRunning on session updates', async () => {
+    const user = userEvent.setup();
+    const consoleErrSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    const samplePr: RemotePrSummary = {
+      id: 'github:acme/webapp#77',
+      number: 77,
+      title: 'Harden PR launcher',
+      author: 'alice',
+      headRefName: 'fix/launcher',
+      baseRefName: 'main',
+      url: 'https://github.com/acme/webapp/pull/77',
+      state: 'OPEN',
+      isDraft: false,
+      updatedAt: '2026-12-01T10:00:00Z',
+      source: 'github',
+    };
+
+    const initialLaunch: LaunchedPrSession = {
+      launchId: 'launch-77',
+      projectId: 'proj-1',
+      repo: 'acme/webapp',
+      pr: samplePr,
+      worktreePath: '/tmp/glassbox-worktrees/acme-webapp-pr-77',
+      status: 'running',
+      devServerRunning: true,
+      agentRunning: true,
+      createdAt: 1_700_000_000_000,
+    };
+
+    const session = makeActiveSession();
+    const { api, cleanupPrWorktree, setActiveLaunch, emitSessionUpdate } = makeFakeApi({
+      session,
+      activeLaunch: initialLaunch,
+    });
+
+    try {
+      render(<App api={api} />);
+
+      const strip = await screen.findByTestId('worktree-status-strip');
+      expect(strip).toHaveTextContent('Dev server running');
+
+      // Simulate dev server exiting early and a session update arriving
+      setActiveLaunch({
+        ...initialLaunch,
+        devServerRunning: false,
+        status: 'running',
+      });
+      act(() => {
+        emitSessionUpdate({ ...session, updatedAt: session.updatedAt + 100 });
+      });
+
+      await waitFor(() => {
+        expect(screen.getByTestId('worktree-status-strip')).toHaveTextContent('Dev server stopped');
+      });
+
+      // Rejected cleanupPrWorktree must show error alert and keep activeLaunch from getActivePrLaunch()
+      cleanupPrWorktree.mockRejectedValueOnce(new Error('Permission denied removing worktree'));
+      await user.click(within(strip).getByRole('button', { name: /clean up worktree/i }));
+
+      expect(await within(strip).findByRole('alert')).toHaveTextContent(
+        'Permission denied removing worktree',
+      );
+      expect(screen.getByTestId('worktree-status-strip')).toBeInTheDocument();
+    } finally {
+      consoleErrSpy.mockRestore();
+    }
+  });
+
+  it('pauses GuidedTourOverlay while PrLauncherModal is open and translates launcher UI across locales', async () => {
+    const user = userEvent.setup();
+    const demoSession = makeActiveSession({ prRef: 'demo/express-checkout' });
+    const { api } = makeFakeApi({ session: demoSession });
+
+    render(<App api={api} />);
+
+    // Open Guided Tour
+    await user.click(await screen.findByRole('button', { name: /guided tour/i }));
+    expect(
+      await screen.findByRole('dialog', { name: /glassbox guided tour/i }),
+    ).toBeInTheDocument();
+
+    // Opening PR Launcher pauses GuidedTourOverlay and hides WebContentsView
+    await user.click(screen.getByRole('button', { name: /open pr/i }));
+    expect(
+      screen.queryByRole('dialog', { name: /glassbox guided tour/i }),
+    ).not.toBeInTheDocument();
+    const launcherDialog = await screen.findByRole('dialog', { name: /remote pr launcher/i });
+
+    await waitFor(() => {
+      expect(api.setBrowserBounds).toHaveBeenLastCalledWith(
+        expect.objectContaining({ visible: false }),
+      );
+    });
+
+    // Closing PR Launcher resumes GuidedTourOverlay
+    await user.click(within(launcherDialog).getByRole('button', { name: /close/i }));
+    expect(
+      await screen.findByRole('dialog', { name: /glassbox guided tour/i }),
+    ).toBeInTheDocument();
+
+    // Close tour and switch language to French to verify translated PR Launcher UI
+    await user.click(screen.getByRole('button', { name: /skip tour/i }));
+    await user.selectOptions(screen.getByLabelText('Language'), 'fr');
+
+    const openPrBtnFr = screen.getByRole('button', { name: fr.topBar.openPrButton });
+    await user.click(openPrBtnFr);
+    const frDialog = await screen.findByRole('dialog', {
+      name: fr.prLauncher.dialogAriaLabel,
+    });
+    expect(within(frDialog).getByRole('tab', { name: fr.prLauncher.pullRequestsTab })).toBeInTheDocument();
+    expect(within(frDialog).getByRole('tab', { name: fr.prLauncher.projectsTab })).toBeInTheDocument();
   });
 });

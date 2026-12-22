@@ -1,5 +1,6 @@
 import { execFile as nodeExecFile } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { EventEmitter } from 'node:events';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -8,6 +9,7 @@ import type { RemotePrSummary } from '../../src/launcher/pr-provider.js';
 import {
   buildAgentLaunchCommand,
   createPrLauncher,
+  resolveDefaultWorktreeBaseDir,
   type SpawnedProcess,
 } from '../../src/launcher/pr-launcher.js';
 
@@ -67,6 +69,7 @@ async function setupTempGitRepoWithPrBranch(): Promise<{
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
     if (dir) {
@@ -267,5 +270,189 @@ describe('createPrLauncher', () => {
     expect(killMock).toHaveBeenCalledTimes(1);
     expect(cleaned?.status).toBe('cleaned');
     expect(existsSync(launched.worktreePath)).toBe(false);
+  });
+
+  it('validates customAgentCmd before creating git worktrees, recording launches, or spawning devProc', async () => {
+    const execGit = vi.fn(async () => ({ stdout: '', stderr: '' }));
+    const spawnProcess = vi.fn();
+    const launcher = createPrLauncher({ execGit, spawnProcess });
+
+    await expect(
+      launcher.launchPullRequest({
+        project: {
+          id: 'proj-bad-custom',
+          repo: 'acme/webapp',
+          localPath: '/tmp/nonexistent-repo',
+          devCommand: 'npm run dev',
+          agentCli: 'custom',
+          customAgentCmd: '   ',
+        },
+        pr: samplePr,
+      }),
+    ).rejects.toThrow(/customAgentCmd/i);
+
+    expect(execGit).not.toHaveBeenCalled();
+    expect(spawnProcess).not.toHaveBeenCalled();
+    expect(launcher.getActiveLaunch()).toBeNull();
+    expect(launcher.listLaunches()).toEqual([]);
+  });
+
+  it('attaches error listeners to both devProc and agentProc so ENOENT/EACCES never trigger uncaughtException', async () => {
+    const { localPath } = await setupTempGitRepoWithPrBranch();
+    const worktreeBaseDir = makeTempDir('gb-worktrees-');
+
+    const procs: Array<EventEmitter & SpawnedProcess> = [];
+    const spawnProcess = vi.fn(() => {
+      const emitter = new EventEmitter() as EventEmitter & SpawnedProcess;
+      emitter.pid = 30_000 + procs.length;
+      emitter.kill = vi.fn(() => true);
+      procs.push(emitter);
+      return emitter;
+    });
+
+    const launcher = createPrLauncher({ spawnProcess });
+    const launched = await launcher.launchPullRequest({
+      project: {
+        id: 'proj-err',
+        repo: 'acme/webapp',
+        localPath,
+        devCommand: 'missing-dev-cli',
+        agentCli: 'claude',
+        worktreeBaseDir,
+      },
+      pr: samplePr,
+    });
+
+    expect(launched.status).toBe('running');
+    expect(procs).toHaveLength(2);
+    expect(procs[0]?.listenerCount('error')).toBeGreaterThanOrEqual(1);
+    expect(procs[1]?.listenerCount('error')).toBeGreaterThanOrEqual(1);
+
+    // Emitting error events must not throw unhandled 'error' event
+    const devErr = Object.assign(new Error('spawn missing-dev-cli ENOENT'), { code: 'ENOENT' });
+    procs[0]?.emit('error', devErr);
+    expect(launcher.getActiveLaunch()?.devServerRunning).toBe(false);
+    expect(launcher.getActiveLaunch()?.agentRunning).toBe(true);
+    expect(launcher.getActiveLaunch()?.status).toBe('running');
+
+    const agentErr = Object.assign(new Error('spawn claude EACCES'), { code: 'EACCES' });
+    procs[1]?.emit('error', agentErr);
+    expect(launcher.getActiveLaunch()?.agentRunning).toBe(false);
+    expect(launcher.getActiveLaunch()?.status).toBe('stopped');
+  });
+
+  it('rejects unsafe git refspec characters including +evil:refs/heads/main, HEAD:secret, and --upload-pack=...', async () => {
+    const execGit = vi.fn(async () => ({ stdout: '', stderr: '' }));
+    const spawnProcess = vi.fn();
+    const launcher = createPrLauncher({ execGit, spawnProcess });
+
+    const project: ProjectLauncherConfig = {
+      id: 'proj-sec',
+      repo: 'acme/webapp',
+      localPath: '/tmp/repo',
+      agentCli: 'claude',
+    };
+
+    const maliciousRefs = [
+      '+evil:refs/heads/main',
+      'HEAD:secret',
+      '--upload-pack=evil',
+      '-flag',
+      'feat..main',
+      'feat~1',
+      'feat^2',
+      'feat?glob',
+      'feat*glob',
+      'feat[0]',
+      'feat\\slash',
+      'feat with spaces',
+      '',
+    ];
+
+    for (const badRef of maliciousRefs) {
+      await expect(
+        launcher.launchPullRequest({
+          project,
+          pr: { ...samplePr, headRefName: badRef },
+        }),
+      ).rejects.toThrow(/unsafe git branch reference|invalid|headRefName/i);
+    }
+
+    await expect(
+      launcher.launchPullRequest({
+        project,
+        pr: { ...samplePr, baseRefName: 'HEAD:secret' },
+      }),
+    ).rejects.toThrow(/unsafe git branch reference/i);
+
+    expect(execGit).not.toHaveBeenCalled();
+    expect(spawnProcess).not.toHaveBeenCalled();
+  });
+
+  it('falls back to explicit refs/heads/<branch> when pull/<number>/head fetch fails', async () => {
+    const worktreeBaseDir = makeTempDir('gb-worktrees-');
+    const execGit = vi.fn(async (_file: string, args: readonly string[]) => {
+      if (args.includes('pull/42/head')) {
+        throw new Error('no pull ref');
+      }
+      return { stdout: '', stderr: '' };
+    });
+    const spawnProcess = vi.fn(() => ({
+      pid: 41_000,
+      kill: vi.fn(() => true),
+      on: vi.fn().mockReturnThis(),
+    }));
+
+    const launcher = createPrLauncher({ execGit, spawnProcess });
+    await launcher.launchPullRequest({
+      project: {
+        id: 'proj-fetch',
+        repo: 'acme/webapp',
+        localPath: '/tmp/repo',
+        agentCli: 'claude',
+        worktreeBaseDir,
+      },
+      pr: samplePr,
+    });
+
+    expect(execGit).toHaveBeenCalledWith('git', [
+      '-C',
+      '/tmp/repo',
+      'fetch',
+      '--no-tags',
+      'origin',
+      'refs/heads/feat/promo-ui',
+    ]);
+  });
+
+  it('creates default worktree base directory under ~/.cache/glassbox/worktrees with 0o700 permissions', async () => {
+    const fakeHome = makeTempDir('gb-home-');
+    vi.spyOn(os, 'homedir').mockReturnValue(fakeHome);
+
+    const { localPath } = await setupTempGitRepoWithPrBranch();
+    const spawnProcess = vi.fn(() => ({
+      pid: 51_000,
+      kill: vi.fn(() => true),
+      on: vi.fn().mockReturnThis(),
+    }));
+
+    const launcher = createPrLauncher({ spawnProcess });
+    const launched = await launcher.launchPullRequest({
+      project: {
+        id: 'proj-default-dir',
+        repo: 'acme/webapp',
+        localPath,
+        agentCli: 'claude',
+      },
+      pr: samplePr,
+    });
+
+    const expectedBase = path.join(fakeHome, '.cache', 'glassbox', 'worktrees');
+    expect(resolveDefaultWorktreeBaseDir()).toBe(expectedBase);
+    expect(launched.worktreePath).toBe(path.join(expectedBase, 'acme-webapp-pr-42'));
+    expect(statSync(expectedBase).mode & 0o777).toBe(0o700);
+    expect(existsSync(launched.worktreePath)).toBe(true);
+
+    await launcher.cleanupWorktree(launched.launchId);
   });
 });

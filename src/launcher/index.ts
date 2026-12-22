@@ -11,6 +11,8 @@ export {
   type RepoGlassboxConfig,
 } from './project-config.js';
 export {
+  PrProviderKindSchema,
+  RemotePrSummarySchema,
   createGitHubGhProvider,
   type ExecFileFn,
   type ListPrsOptions,
@@ -21,6 +23,7 @@ export {
 export {
   buildAgentLaunchCommand,
   createPrLauncher,
+  resolveDefaultWorktreeBaseDir,
   type AgentCommandSpec,
   type LaunchPullRequestInput,
   type LaunchedPrSession,

@@ -27,7 +27,7 @@ Repositories can include an optional `.glassbox.json` file at `<localPath>/.glas
 }
 ```
 
-When a field is omitted in `projects.json`, Glassbox merges the corresponding value from `.glassbox.json` automatically.
+When adding a new project in the **Projects** tab, Glassbox reads `<localPath>/.glassbox.json` only to pre-fill empty form fields so you can explicitly review and save them into `projects.json` (repository files are never silently merged or executed).
 
 ### 3. GitHub `gh` CLI Provider & Search
 In the **Pull Requests** tab, Glassbox queries open PRs via the local GitHub CLI (`gh pr list`) using argument-array execution (`execFile`, no shell interpolation):
@@ -39,8 +39,8 @@ In the **Pull Requests** tab, Glassbox queries open PRs via the local GitHub CLI
 Clicking **Launch Walkthrough** on any PR:
 
 1. Stops any previously running PR launcher processes so dev server ports do not conflict.
-2. Fetches the PR head (`pull/<number>/head`, falling back to `headRefName`) in your local repo **without modifying your checked-out branch**.
-3. Creates a detached git worktree under `worktreeBaseDir` (defaulting to `<os-temp>/glassbox-worktrees/<owner-repo>-pr-<number>`).
+2. Fetches the PR head (`pull/<number>/head`, falling back to `refs/heads/<headRefName>`) in your local repo **without modifying your checked-out branch**.
+3. Creates a detached git worktree under `worktreeBaseDir` (defaulting to `~/.cache/glassbox/worktrees/<owner-repo>-pr-<number>` with `0700` permissions).
 4. Starts `devCommand` (if configured) and your selected agent CLI inside the worktree with a structured prompt to build a Glassbox walkthrough and stay connected in `walkthrough_await_user`.
 5. Pre-fills the Glassbox URL bar with `appUrl` so the live browser is ready as soon as the walkthrough starts.
 
