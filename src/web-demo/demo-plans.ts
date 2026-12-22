@@ -166,10 +166,20 @@ export function buildWebDemoLivePlan(baseUrl = DEMO_BASE_URL): WalkthroughPlan {
         id: 'sign-in-account',
         title: 'Sign In & Mint Session Cookie',
         headline:
-          'Clicks Sign in to authenticate alex@acme.dev, set the HttpOnly gb_demo_session cookie, and auto-fill the receipt email.',
+          'Fills the work email (alex@acme.dev) and clicks Sign in in one batched step to mint the HttpOnly gb_demo_session cookie and auto-fill the receipt email.',
         action: {
-          type: 'click',
-          locator: { by: 'role', role: 'button', name: 'Sign in' },
+          type: 'batch',
+          actions: [
+            {
+              type: 'fill',
+              locator: { by: 'label', label: 'Email', exact: true },
+              value: 'alex@acme.dev',
+            },
+            {
+              type: 'click',
+              locator: { by: 'role', role: 'button', name: 'Sign in' },
+            },
+          ],
         },
         spotlightLabel: 'POST /api/login',
         highlights: [
@@ -177,7 +187,7 @@ export function buildWebDemoLivePlan(baseUrl = DEMO_BASE_URL): WalkthroughPlan {
         ],
         backendSummary: 'POST /api/login -> 200 OK + Set-Cookie: gb_demo_session=...; HttpOnly',
         explanation: [
-          'Submitting the Workspace Account form dispatches a JSON POST to /api/login with the email field. The backend validates that an @-containing email was supplied, returning 400 if invalid.',
+          'Using a single batched step, Glassbox fills the Email field with alex@acme.dev and submits the Workspace Account form, dispatching a JSON POST to /api/login. The backend validates that an @-containing email was supplied, returning 400 if invalid.',
           'For valid sign-ins, handleLogin generates a random UUID session token, stores { email, plan: "Pro" } in the in-memory session map, and sets an HttpOnly, SameSite=Lax gb_demo_session cookie on the response.',
           'Back in the browser, renderAuthState swaps the form for the authenticated user badge ("alex@acme.dev · Pro") and pre-populates the checkout Receipt email input if it is still blank, saving the reviewer a redundant typing step.',
         ].join('\n\n'),
@@ -262,10 +272,25 @@ export function buildWebDemoLivePlan(baseUrl = DEMO_BASE_URL): WalkthroughPlan {
         id: 'place-order-and-stream',
         title: 'Place Order & Stream WebSocket Fulfillment',
         headline:
-          'Submits Place Order to create the order (201 Created) and stream confirmed -> payment_captured -> dispatched updates over /ws.',
+          'Fills Full name, selects Standard delivery speed, and submits Place Order in one batched step to create the order (201 Created) and stream confirmed -> payment_captured -> dispatched updates over /ws.',
         action: {
-          type: 'click',
-          locator: { by: 'role', role: 'button', name: 'Place Order' },
+          type: 'batch',
+          actions: [
+            {
+              type: 'fill',
+              locator: { by: 'label', label: 'Full name' },
+              value: 'Alex Rivera',
+            },
+            {
+              type: 'select',
+              locator: { by: 'label', label: 'Delivery speed' },
+              value: 'standard',
+            },
+            {
+              type: 'click',
+              locator: { by: 'role', role: 'button', name: 'Place Order' },
+            },
+          ],
         },
         spotlightLabel: 'POST /api/orders + WS stream',
         highlights: [
@@ -274,7 +299,7 @@ export function buildWebDemoLivePlan(baseUrl = DEMO_BASE_URL): WalkthroughPlan {
         ],
         backendSummary: 'POST /api/orders -> 201 Created + WS frames: payment_captured, dispatched',
         explanation: [
-          'Clicking Place Order posts { customerName, email, shippingTier, promoCode } to /api/orders. The server validates non-empty customerName and email (returning 400 otherwise), computes subtotalCents, discountCents, and totalCents server-side, and persists the order in memory.',
+          'In one batched step, Glassbox fills Full name, confirms Standard delivery speed, and clicks Place Order—posting { customerName, email, shippingTier, promoCode } to /api/orders. The server validates non-empty customerName and email (returning 400 otherwise), computes subtotalCents, discountCents, and totalCents server-side, and persists the order in memory.',
           'Immediately after returning 201 Created with status "confirmed", the server schedules two asynchronous fulfillment events—payment_captured and dispatched—updating the stored order status and broadcasting { type: "order_update", orderId, stage, timestamp } to all connected /ws clients.',
           'Open the Backend & Network drawer below to inspect both the POST /api/orders 201 JSON payload and the incoming WebSocket frames arriving in real time.',
         ].join('\n\n'),

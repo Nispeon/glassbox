@@ -272,6 +272,26 @@ describe('Demo App Server (examples/demo-app)', () => {
     const layers = new Set(parsed.diagram!.nodes.map((node) => node.layer));
     expect(layers).toEqual(new Set(['browser', 'api', 'service', 'db', 'external']));
 
+    const batchSteps = parsed.steps.filter((step) => step.action.type === 'batch');
+    expect(batchSteps.length).toBeGreaterThanOrEqual(1);
+    const signInStep = parsed.steps.find((step) => step.id === 'sign-in-account');
+    expect(signInStep?.action).toEqual({
+      type: 'batch',
+      actions: [
+        { type: 'fill', locator: { by: 'label', label: 'Email', exact: true }, value: 'alex@acme.dev' },
+        { type: 'click', locator: { by: 'role', role: 'button', name: 'Sign in' } },
+      ],
+    });
+    const placeOrderStep = parsed.steps.find((step) => step.id === 'place-order-and-stream');
+    expect(placeOrderStep?.action).toEqual({
+      type: 'batch',
+      actions: [
+        { type: 'fill', locator: { by: 'label', label: 'Full name' }, value: 'Alex Rivera' },
+        { type: 'select', locator: { by: 'label', label: 'Delivery speed' }, value: 'standard' },
+        { type: 'click', locator: { by: 'role', role: 'button', name: 'Place Order' } },
+      ],
+    });
+
     const repoRoot = path.resolve(__dirname, '../..');
     let highlightedStepCount = 0;
     for (const step of parsed.steps) {

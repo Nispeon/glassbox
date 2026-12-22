@@ -67,14 +67,17 @@ describe('GitHub Pages Web Demo', () => {
       expect(runNextBtn()).toBeEnabled();
     });
 
-    // Step 2: Sign in
+    // Step 2: Batched Sign in (fill email + click Sign in)
     await user.click(runNextBtn());
     await waitFor(() => {
+      const emailInput = iframe.contentDocument?.getElementById('signin-email') as HTMLInputElement | null;
+      expect(emailInput?.value).toBe('alex@acme.dev');
       expect(iframe.contentDocument?.getElementById('user-email-label')?.textContent).toBe(
         'alex@acme.dev',
       );
       expect(runNextBtn()).toBeEnabled();
     });
+    expect(screen.getByText(/2 actions \(fill → click\)/i)).toBeInTheDocument();
 
     // Step 3: Fill SAVE20
     await user.click(runNextBtn());
@@ -91,17 +94,25 @@ describe('GitHub Pages Web Demo', () => {
       expect(runNextBtn()).toBeEnabled();
     });
 
-    // Step 5: Place Order -> 201 + payment_captured + dispatched WS stages
+    // Step 5: Batched Place Order (fill name + select standard + click Place Order) -> 201 + WS stages
     await user.click(runNextBtn());
     await waitFor(() => {
+      const nameInput = iframe.contentDocument?.getElementById('customer-name') as HTMLInputElement | null;
+      const tierSelect = iframe.contentDocument?.getElementById('shipping-tier') as HTMLSelectElement | null;
+      expect(nameInput?.value).toBe('Alex Rivera');
+      expect(tierSelect?.value).toBe('standard');
       expect(iframe.contentDocument?.getElementById('confirm-order-id')?.textContent).toMatch(
         /^ord_/,
+      );
+      expect(iframe.contentDocument?.getElementById('confirm-order-details')?.textContent).toContain(
+        'Alex Rivera (alex@acme.dev) · standard · Paid $96.00',
       );
       const dispatchedItem = iframe.contentDocument?.querySelector(
         '[data-stage="dispatched"]',
       );
       expect(dispatchedItem?.getAttribute('data-complete')).toBe('true');
     });
+    expect(screen.getByText(/3 actions \(fill → select → click\)/i)).toBeInTheDocument();
 
     // Verify Backend & Network drawer captured POST /api/orders 201 and WS fulfillment frames
     const networkBtn = screen.getByRole('button', { name: /backend & network/i });
@@ -207,6 +218,11 @@ describe('GitHub Pages Web Demo', () => {
       await screen.findByText('Acme Cloud Express Checkout & Live WebSocket Fulfillment'),
     ).toBeInTheDocument();
     expect(session.steps).toHaveLength(5);
+    const batchSteps = session.steps.filter((s) => s.spec.action.type === 'batch');
+    expect(batchSteps.map((s) => s.spec.id)).toEqual([
+      'sign-in-account',
+      'place-order-and-stream',
+    ]);
     expect(session.codeWalkthrough?.stops).toHaveLength(3);
 
     const mdExport = await api.exportCodeWalkthrough(session.sessionId, 'markdown');
