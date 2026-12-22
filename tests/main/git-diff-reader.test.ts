@@ -4,10 +4,13 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { MAX_EXPAND_ALL_LINES } from '../../src/core/diff-context.js';
+import { createWalkthroughEngine } from '../../src/core/engine.js';
 import { parseUnifiedDiff } from '../../src/core/git-diff.js';
+import type { BrowserDriver, CodeFileLinesRequest } from '../../src/core/types.js';
 import {
   createLocalGitDiffProvider,
   readGitFileLines,
+  readSessionGitFileLines,
 } from '../../src/main/git-diff-reader.js';
 
 function git(cwd: string, ...args: string[]): string {
@@ -89,6 +92,14 @@ describe('createLocalGitDiffProvider', () => {
 
     await expect(
       provider({ repoPath: repo, baseRef: 'main', headRef: '--exec=evil' }),
+    ).rejects.toThrow(/invalid git ref/i);
+
+    await expect(
+      provider({ repoPath: repo, baseRef: '--ext-diff' }),
+    ).rejects.toThrow(/invalid git ref/i);
+
+    await expect(
+      provider({ repoPath: repo, baseRef: 'main', headRef: 'HEAD:secret' }),
     ).rejects.toThrow(/invalid git ref/i);
   });
 });
@@ -215,9 +226,130 @@ describe('readGitFileLines', () => {
       readGitFileLines({
         repoPath: repo,
         file: 'src/app.ts',
+        baseRef: '--ext-diff',
+        side: 'old',
+        startLine: 1,
+        endLine: 5,
+      }),
+    ).rejects.toThrow(/invalid git ref/i);
+
+    await expect(
+      readGitFileLines({
+        repoPath: repo,
+        file: 'src/app.ts',
+        headRef: 'HEAD:secret',
+        startLine: 1,
+        endLine: 5,
+      }),
+    ).rejects.toThrow(/invalid git ref/i);
+
+    await expect(
+      readGitFileLines({
+        repoPath: repo,
+        file: 'src/app.ts',
         startLine: 1,
         endLine: MAX_EXPAND_ALL_LINES + 1,
       }),
     ).rejects.toThrow(/exceeds maximum/i);
+  });
+
+  it('resolves repoPath, baseRef, and headRef strictly from session state and rejects missing repoPath', async () => {
+    const repo = initMultiCommitRepo();
+    const dummyBrowser: BrowserDriver = {
+      goto: async () => undefined,
+      performAction: async () => undefined,
+      highlight: async () => undefined,
+      highlightMany: async () => undefined,
+      clearHighlight: async () => undefined,
+      getCurrentUrl: async () => 'http://localhost:3000',
+      captureScreenshot: async () => undefined,
+      captureDomSnapshot: async () => '<html></html>',
+      beginStepCapture: async () => undefined,
+      endStepCapture: async () => ({ network: [], webSockets: [], consoleLogs: [] }),
+      resetSession: async () => undefined,
+    };
+    const engine = createWalkthroughEngine({
+      browser: dummyBrowser,
+      gitDiffProvider: createLocalGitDiffProvider(),
+    });
+
+    await expect(
+      readSessionGitFileLines(engine, {
+        sessionId: 'missing-session',
+        file: 'src/app.ts',
+        startLine: 1,
+        endLine: 3,
+      }),
+    ).rejects.toThrow(/Walkthrough session "missing-session" not found/i);
+
+    const noRepoSession = engine.createSession({
+      title: 'Live session without repoPath',
+      baseUrl: 'http://localhost:3000',
+      steps: [
+        {
+          id: 'step-1',
+          title: 'Open home',
+          headline: 'Opens home page',
+          action: { type: 'goto', url: '/' },
+        },
+      ],
+    });
+    await expect(
+      readSessionGitFileLines(engine, {
+        sessionId: noRepoSession.sessionId,
+        file: 'src/app.ts',
+        startLine: 1,
+        endLine: 3,
+      }),
+    ).rejects.toThrow(/no repoPath/i);
+
+    const cwSession = await engine.createCodeWalkthrough({
+      title: 'Auth diff',
+      repoPath: repo,
+      baseRef: 'main',
+      headRef: 'HEAD',
+      stops: [
+        {
+          id: 'stop-1',
+          title: 'Update app.ts',
+          summary: 'Adds line 5',
+          hunks: [{ file: 'src/app.ts' }],
+        },
+      ],
+    });
+
+    // Even if an untrusted IPC payload attempts to inject repoPath/baseRef/headRef,
+    // readSessionGitFileLines ignores them and resolves strictly from the session.
+    const spoofedReq = {
+      sessionId: cwSession.sessionId,
+      repoPath: '/etc',
+      baseRef: '--ext-diff',
+      headRef: 'HEAD:secret',
+      file: 'src/app.ts',
+      startLine: 2,
+      endLine: 4,
+    } as unknown as CodeFileLinesRequest;
+
+    const headRes = await readSessionGitFileLines(engine, spoofedReq);
+    expect(headRes).toEqual({
+      lines: ['line 2 new', 'line 3 new', 'line 4 new'],
+      startLine: 2,
+      endLine: 4,
+      totalLines: 5,
+    });
+
+    const oldRes = await readSessionGitFileLines(engine, {
+      sessionId: cwSession.sessionId,
+      file: 'src/app.ts',
+      side: 'old',
+      startLine: 1,
+      endLine: 2,
+    });
+    expect(oldRes).toEqual({
+      lines: ['line 1 old', 'line 2 old'],
+      startLine: 1,
+      endLine: 2,
+      totalLines: 4,
+    });
   });
 });

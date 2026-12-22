@@ -25,7 +25,7 @@ import type {
   CodeWalkthroughExportFormat,
 } from '../renderer/ipc-types.js';
 import { createElectronCdpAdapter } from './electron-cdp-adapter.js';
-import { createLocalGitDiffProvider, readGitFileLines } from './git-diff-reader.js';
+import { createLocalGitDiffProvider, readSessionGitFileLines } from './git-diff-reader.js';
 import { fetchLinkPreview } from './link-preview.js';
 import { isTrustedLocalHost } from './trusted-hosts.js';
 
@@ -372,7 +372,7 @@ function registerIpcHandlers(
     },
   );
   ipcMain.handle('glassbox:code:read-file-lines', (_e, req: CodeFileLinesRequest) =>
-    readGitFileLines(req),
+    readSessionGitFileLines(engine, req),
   );
   ipcMain.handle('glassbox:post-user-message', (_e, sessionId: string, text: string) =>
     engine.postUserMessage(sessionId, text),

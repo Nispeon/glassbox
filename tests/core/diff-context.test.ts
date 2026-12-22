@@ -234,7 +234,7 @@ describe('diff-context pure helpers', () => {
     });
   });
 
-  it('clamps oldLine >= 1 on non-zero offset top expansion and omits missing sides for added/deleted files', () => {
+  it('omits oldLine when negative offset computes < 1 on top expansion and handles added/deleted files', () => {
     const offsetHunk: ParsedDiffHunk[] = [
       {
         header: '@@ -2,2 +5,2 @@',
@@ -257,12 +257,14 @@ describe('diff-context pure helpers', () => {
       lines: ['l1', 'l2', 'l3', 'l4'],
       fileStatus: 'modified',
     });
-    expect(expanded[0]!.lines[0]).toEqual({
-      type: 'context',
-      content: 'l1',
-      oldLine: 1,
-      newLine: 1,
-    });
+    expect(expanded[0]!.lines.slice(0, 4)).toEqual([
+      { type: 'context', content: 'l1', newLine: 1 },
+      { type: 'context', content: 'l2', newLine: 2 },
+      { type: 'context', content: 'l3', newLine: 3 },
+      { type: 'context', content: 'l4', oldLine: 1, newLine: 4 },
+    ]);
+    expect(expanded[0]!.lines.filter((l) => l.oldLine === 1)).toHaveLength(1);
+    expect(expanded[0]!.header).toBe('@@ -1,3 +1,6 @@');
 
     const addedHunk: ParsedDiffHunk[] = [
       {
@@ -321,6 +323,121 @@ describe('diff-context pure helpers', () => {
     });
     expect(deletedExpanded[0]!.newStart).toBe(0);
     expect(deletedExpanded[0]!.newLines).toBe(0);
+  });
+
+  it('handles zero-context pure deletion hunks (@@ -10,2 +9,0 @@) accurately', () => {
+    const pureDeletion: ParsedDiffHunk[] = [
+      {
+        header: '@@ -10,2 +9,0 @@',
+        oldStart: 10,
+        oldLines: 2,
+        newStart: 9,
+        newLines: 0,
+        lines: [
+          { type: 'del', content: 'deleted 10', oldLine: 10 },
+          { type: 'del', content: 'deleted 11', oldLine: 11 },
+        ],
+      },
+    ];
+
+    expect(computeHunkBounds(pureDeletion[0]!)).toEqual({
+      oldStart: 10,
+      oldEnd: 11,
+      newStart: 10,
+      newEnd: 9,
+    });
+
+    expect(computeContextGaps(pureDeletion, { fileStatus: 'modified', totalLines: 15 })).toEqual([
+      { kind: 'top', hunkIndex: 0, startLine: 1, endLine: 9, hiddenCount: 9 },
+      { kind: 'bottom', hunkIndex: 0, startLine: 10, endLine: 15, hiddenCount: 6 },
+    ]);
+    expect(computeContextGaps(pureDeletion, { fileStatus: 'modified', totalLines: 9 })).toEqual([
+      { kind: 'top', hunkIndex: 0, startLine: 1, endLine: 9, hiddenCount: 9 },
+    ]);
+
+    const expandedTop = mergeExpandedContextLines(pureDeletion, {
+      gapKind: 'top',
+      hunkIndex: 0,
+      direction: 'up',
+      startLine: 8,
+      lines: ['line 8', 'line 9'],
+      fileStatus: 'modified',
+    });
+    expect(expandedTop[0]!.lines.slice(0, 2)).toEqual([
+      { type: 'context', content: 'line 8', oldLine: 8, newLine: 8 },
+      { type: 'context', content: 'line 9', oldLine: 9, newLine: 9 },
+    ]);
+    expect(expandedTop[0]!.header).toBe('@@ -8,4 +8,2 @@');
+
+    const expandedBottom = mergeExpandedContextLines(pureDeletion, {
+      gapKind: 'bottom',
+      hunkIndex: 0,
+      direction: 'down',
+      startLine: 10,
+      lines: ['line 10', 'line 11'],
+      fileStatus: 'modified',
+    });
+    expect(expandedBottom[0]!.lines.slice(2)).toEqual([
+      { type: 'context', content: 'line 10', oldLine: 12, newLine: 10 },
+      { type: 'context', content: 'line 11', oldLine: 13, newLine: 11 },
+    ]);
+    expect(expandedBottom[0]!.header).toBe('@@ -10,4 +10,2 @@');
+  });
+
+  it('handles zero-context pure insertion hunks (@@ -9,0 +10,2 @@) accurately', () => {
+    const pureInsertion: ParsedDiffHunk[] = [
+      {
+        header: '@@ -9,0 +10,2 @@',
+        oldStart: 9,
+        oldLines: 0,
+        newStart: 10,
+        newLines: 2,
+        lines: [
+          { type: 'add', content: 'inserted 10', newLine: 10 },
+          { type: 'add', content: 'inserted 11', newLine: 11 },
+        ],
+      },
+    ];
+
+    expect(computeHunkBounds(pureInsertion[0]!)).toEqual({
+      oldStart: 10,
+      oldEnd: 9,
+      newStart: 10,
+      newEnd: 11,
+    });
+
+    expect(computeContextGaps(pureInsertion, { fileStatus: 'modified', totalLines: 15 })).toEqual([
+      { kind: 'top', hunkIndex: 0, startLine: 1, endLine: 9, hiddenCount: 9 },
+      { kind: 'bottom', hunkIndex: 0, startLine: 12, endLine: 15, hiddenCount: 4 },
+    ]);
+
+    const expandedTop = mergeExpandedContextLines(pureInsertion, {
+      gapKind: 'top',
+      hunkIndex: 0,
+      direction: 'up',
+      startLine: 8,
+      lines: ['line 8', 'line 9'],
+      fileStatus: 'modified',
+    });
+    expect(expandedTop[0]!.lines.slice(0, 2)).toEqual([
+      { type: 'context', content: 'line 8', oldLine: 8, newLine: 8 },
+      { type: 'context', content: 'line 9', oldLine: 9, newLine: 9 },
+    ]);
+    expect(expandedTop[0]!.header).toBe('@@ -8,2 +8,4 @@');
+
+    const expandedBottom = mergeExpandedContextLines(pureInsertion, {
+      gapKind: 'bottom',
+      hunkIndex: 0,
+      direction: 'down',
+      startLine: 12,
+      lines: ['line 12', 'line 13'],
+      fileStatus: 'modified',
+    });
+    expect(expandedBottom[0]!.lines.slice(2)).toEqual([
+      { type: 'context', content: 'line 12', oldLine: 10, newLine: 12 },
+      { type: 'context', content: 'line 13', oldLine: 11, newLine: 13 },
+    ]);
+    expect(expandedBottom[0]!.header).toBe('@@ -10,2 +10,4 @@');
   });
 
   it('slices text lines accurately with CRLF normalization, trailing newline removal, and validation', () => {

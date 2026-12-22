@@ -388,7 +388,9 @@ describe('GitHub Pages Web Demo', () => {
       getIframe: () => iframe,
       ...FAST_DEMO_OPTIONS,
     });
+    const demoSession = await api.whenReady();
     const htmlLines = await api.readCodeFileLines!({
+      sessionId: demoSession.sessionId,
       file: 'examples/demo-app/public/index.html',
       startLine: 583,
       endLine: 586,

@@ -4,13 +4,17 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { MAX_EXPAND_ALL_LINES, sliceTextLines } from '../core/diff-context.js';
-import type { GitDiffProvider } from '../core/engine.js';
-import type { CodeFileLinesRequest, CodeFileLinesResult } from '../core/types.js';
+import type { GitDiffProvider, WalkthroughEngine } from '../core/engine.js';
+import type {
+  CodeFileLinesRequest,
+  CodeFileLinesResult,
+  GitFileLinesRequest,
+} from '../core/types.js';
 
 const execFileAsync = promisify(execFile);
 const MAX_DIFF_BUFFER_BYTES = 20 * 1024 * 1024;
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
-const SAFE_GIT_REF_RE = /^[A-Za-z0-9._/@^{}~:-]+$/;
+const SAFE_GIT_REF_RE = /^[A-Za-z0-9._/@^{}~][A-Za-z0-9._/@^{}~-]*$/;
 
 function assertSafeGitRef(ref: string, label: string): void {
   if (!ref || ref.startsWith('-') || !SAFE_GIT_REF_RE.test(ref) || ref.includes('..@')) {
@@ -66,7 +70,7 @@ async function runGitShow(cwd: string, ref: string, repoRelPath: string): Promis
  * Safely reads a bounded range of 1-indexed lines from a repository file in the
  * working tree or at a validated git revision (`baseRef`/`headRef`/`HEAD`).
  */
-export async function readGitFileLines(req: CodeFileLinesRequest): Promise<CodeFileLinesResult> {
+export async function readGitFileLines(req: GitFileLinesRequest): Promise<CodeFileLinesResult> {
   if (!req.repoPath || !req.repoPath.trim()) {
     throw new Error('repoPath must be a non-empty directory path');
   }
@@ -132,6 +136,39 @@ export async function readGitFileLines(req: CodeFileLinesRequest): Promise<CodeF
   }
 
   return sliceTextLines(rawText, req.startLine, req.endLine);
+}
+
+/**
+ * Resolves `repoPath`, `baseRef`, and `headRef` strictly from the active
+ * walkthrough session on the server before reading repository file lines.
+ */
+export async function readSessionGitFileLines(
+  engine: Pick<WalkthroughEngine, 'getState'>,
+  req: CodeFileLinesRequest,
+): Promise<CodeFileLinesResult> {
+  if (!req || typeof req !== 'object' || typeof req.sessionId !== 'string' || !req.sessionId.trim()) {
+    throw new Error('sessionId is required to read code walkthrough file lines.');
+  }
+
+  const state = engine.getState(req.sessionId);
+  const cwPlan = state.codeWalkthrough?.plan;
+  const repoPath = cwPlan?.repoPath ?? state.plan.repoPath;
+  if (!repoPath || !repoPath.trim()) {
+    throw new Error(
+      `Session "${req.sessionId}" has no repoPath configured; cannot read repository file lines.`,
+    );
+  }
+
+  return readGitFileLines({
+    repoPath,
+    file: req.file,
+    ...(req.oldFile !== undefined ? { oldFile: req.oldFile } : {}),
+    ...(cwPlan?.baseRef !== undefined ? { baseRef: cwPlan.baseRef } : {}),
+    ...(cwPlan?.headRef !== undefined ? { headRef: cwPlan.headRef } : {}),
+    ...(req.side !== undefined ? { side: req.side } : {}),
+    startLine: req.startLine,
+    endLine: req.endLine,
+  });
 }
 
 async function runGit(cwd: string, args: string[]): Promise<string> {

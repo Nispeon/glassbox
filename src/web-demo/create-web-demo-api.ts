@@ -340,6 +340,7 @@ export function createWebDemoApi(opts: WebDemoApiOptions): WebDemoApi {
     },
 
     async readCodeFileLines(req: CodeFileLinesRequest): Promise<CodeFileLinesResult> {
+      engine.getState(req.sessionId);
       const normalizedFile = normalizeDemoFilePath(req.file);
       const rawText = DEMO_SOURCE_FILES[normalizedFile];
       if (rawText === undefined) {

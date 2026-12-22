@@ -252,7 +252,12 @@ export function DiffHunkCard({
     () => expandedHunks.map((hunk) => tokenizeHunk(hunk, language)),
     [expandedHunks, language],
   );
-  const hunksKey = hunks.map((h) => `${h.header}:${h.lines.length}`).join('|');
+  const hunksKey = hunks
+    .map(
+      (h) =>
+        `${h.header}:${h.lines.length}:${h.lines.map((l) => `${l.type}${l.content}`).join('\n')}`,
+    )
+    .join('|');
   const lineRange =
     startLine !== undefined || endLine !== undefined
       ? `L${startLine ?? 1}–${endLine ?? t.diffCard.endKeyword}`
@@ -609,28 +614,37 @@ export function DiffHunkCard({
         ) : null}
 
         {gap.kind === 'bottom' ? (
-          <>
+          gap.hiddenCount !== null && gap.hiddenCount <= DEFAULT_EXPAND_CHUNK_LINES ? (
             <button
               type="button"
               className="gb-diff-expand-btn"
               disabled={isDisabled}
               onClick={() => void handleExpandGap(gap, 'down')}
             >
-              {`↓ ${t.diffCard.expandDownButton(DEFAULT_EXPAND_CHUNK_LINES)}`}
+              {`↓ ${t.diffCard.expandLinesButton(gap.hiddenCount)}`}
             </button>
-            {gap.hiddenCount !== null &&
-            gap.hiddenCount > DEFAULT_EXPAND_CHUNK_LINES &&
-            gap.hiddenCount <= MAX_EXPAND_ALL_LINES ? (
+          ) : (
+            <>
               <button
                 type="button"
                 className="gb-diff-expand-btn"
                 disabled={isDisabled}
-                onClick={() => void handleExpandGap(gap, 'all')}
+                onClick={() => void handleExpandGap(gap, 'down')}
               >
-                {`↓ ${t.diffCard.expandAllButton(gap.hiddenCount)}`}
+                {`↓ ${t.diffCard.expandDownButton(DEFAULT_EXPAND_CHUNK_LINES)}`}
               </button>
-            ) : null}
-          </>
+              {gap.hiddenCount !== null && gap.hiddenCount <= MAX_EXPAND_ALL_LINES ? (
+                <button
+                  type="button"
+                  className="gb-diff-expand-btn"
+                  disabled={isDisabled}
+                  onClick={() => void handleExpandGap(gap, 'all')}
+                >
+                  {`↓ ${t.diffCard.expandAllButton(gap.hiddenCount)}`}
+                </button>
+              ) : null}
+            </>
+          )
         ) : null}
 
         {isLoading ? (

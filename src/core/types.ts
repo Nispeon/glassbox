@@ -196,7 +196,16 @@ export interface ParsedDiffHunk {
 export type DiffFileStatus = 'modified' | 'added' | 'deleted' | 'renamed' | 'binary';
 
 export interface CodeFileLinesRequest {
-  repoPath?: string;
+  sessionId: string;
+  file: string;
+  oldFile?: string;
+  side?: 'new' | 'old';
+  startLine: number;
+  endLine: number;
+}
+
+export interface GitFileLinesRequest {
+  repoPath: string;
   file: string;
   oldFile?: string;
   baseRef?: string;

@@ -61,10 +61,12 @@ export function computeHunkBounds(hunk: ParsedDiffHunk): HunkBounds {
     }
   }
 
-  const resolvedOldStart = oldStart ?? hunk.oldStart;
+  const resolvedOldStart =
+    oldStart ?? (hunk.oldLines > 0 ? hunk.oldStart : hunk.oldStart + 1);
   const resolvedOldEnd =
     oldEnd ?? (hunk.oldLines > 0 ? hunk.oldStart + hunk.oldLines - 1 : hunk.oldStart);
-  const resolvedNewStart = newStart ?? hunk.newStart;
+  const resolvedNewStart =
+    newStart ?? (hunk.newLines > 0 ? hunk.newStart : hunk.newStart + 1);
   const resolvedNewEnd =
     newEnd ?? (hunk.newLines > 0 ? hunk.newStart + hunk.newLines - 1 : hunk.newStart);
 
@@ -190,16 +192,21 @@ function recomputeHunkMeta(
   fileStatus: DiffFileStatus,
 ): void {
   const oldLines =
-    fileStatus === 'added' ? 0 : hunk.lines.filter((l) => l.type !== 'add').length;
+    fileStatus === 'added'
+      ? 0
+      : hunk.lines.filter((l) => l.type !== 'add' && (l.type === 'del' || l.oldLine !== undefined))
+          .length;
   const newLines =
-    fileStatus === 'deleted' ? 0 : hunk.lines.filter((l) => l.type !== 'del').length;
+    fileStatus === 'deleted'
+      ? 0
+      : hunk.lines.filter((l) => l.type !== 'del' && (l.type === 'add' || l.newLine !== undefined))
+          .length;
   const firstOld = hunk.lines.find((l) => l.oldLine !== undefined)?.oldLine;
   const firstNew = hunk.lines.find((l) => l.newLine !== undefined)?.newLine;
 
-  hunk.oldStart = fileStatus === 'added' ? 0 : (firstOld ?? (oldLines === 0 ? 0 : hunk.oldStart));
+  hunk.oldStart = fileStatus === 'added' ? 0 : (firstOld ?? hunk.oldStart);
   hunk.oldLines = oldLines;
-  hunk.newStart =
-    fileStatus === 'deleted' ? 0 : (firstNew ?? (newLines === 0 ? 0 : hunk.newStart));
+  hunk.newStart = fileStatus === 'deleted' ? 0 : (firstNew ?? hunk.newStart);
   hunk.newLines = newLines;
   const suffix = getHunkHeaderSuffix(headerSource);
   hunk.header = `@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@${suffix}`;
@@ -227,10 +234,11 @@ function buildContextDiffLines(
         newLine: Math.max(1, activeLine),
       };
     }
+    const computedOldLine = activeLine + offset;
     return {
       type: 'context',
       content,
-      oldLine: Math.max(1, activeLine + offset),
+      ...(computedOldLine >= 1 ? { oldLine: computedOldLine } : {}),
       newLine: Math.max(1, activeLine),
     };
   });
