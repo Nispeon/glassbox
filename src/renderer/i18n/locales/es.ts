@@ -225,6 +225,16 @@ export const es: TranslationCatalog = {
     askAboutRangeButton: (rangeLabel) => `Preguntar sobre ${rangeLabel}`,
     clearSelectionAriaLabel: 'Limpiar selección de líneas',
     clearButton: 'Limpiar',
+    expandLinesButton: (count) => (count === 1 ? 'Expandir 1 línea' : `Expandir ${count} líneas`),
+    expandUpButton: (count) => `Expandir ${count} arriba`,
+    expandDownButton: (count) => `Expandir ${count} abajo`,
+    expandAllButton: (count) =>
+      count === 1 ? 'Expandir todo (1 línea)' : `Expandir todo (${count} líneas)`,
+    collapseContextButton: 'Contraer contexto',
+    collapseContextTitle: 'Restablecer las líneas de contexto expandidas',
+    expandingContextLabel: 'Cargando contexto…',
+    expandErrorFallback: 'No se pudieron cargar las líneas de contexto adicionales.',
+    dismissExpandErrorAriaLabel: 'Cerrar el error de expansión de contexto',
   },
   tour: {
     dialogAriaLabel: 'Visita guiada de Glassbox',

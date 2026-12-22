@@ -195,6 +195,34 @@ export interface ParsedDiffHunk {
 
 export type DiffFileStatus = 'modified' | 'added' | 'deleted' | 'renamed' | 'binary';
 
+export interface CodeFileLinesRequest {
+  repoPath?: string;
+  file: string;
+  oldFile?: string;
+  baseRef?: string;
+  headRef?: string;
+  side?: 'new' | 'old';
+  startLine: number;
+  endLine: number;
+}
+
+export interface CodeFileLinesResult {
+  lines: string[];
+  startLine: number;
+  endLine: number;
+  totalLines: number;
+}
+
+export type DiffExpandDirection = 'up' | 'down' | 'all';
+
+export interface DiffContextGap {
+  kind: 'top' | 'between' | 'bottom';
+  hunkIndex: number;
+  startLine: number;
+  endLine: number | null;
+  hiddenCount: number | null;
+}
+
 export interface ParsedDiffFile {
   file: string;
   oldFile?: string;

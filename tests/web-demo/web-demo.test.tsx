@@ -355,4 +355,45 @@ describe('GitHub Pages Web Demo', () => {
 
     unsubscribe?.();
   });
+
+  it('expands context lines seamlessly in Web Demo Code Walkthrough for server.mjs and index.html', async () => {
+    const user = userEvent.setup();
+    render(<WebDemoApp demoOptions={FAST_DEMO_OPTIONS} autoStartTour={false} />);
+
+    const iframe = screen.getByTestId('demo-app-iframe') as HTMLIFrameElement;
+    await waitFor(() => {
+      expect(iframe.contentDocument?.getElementById('ws-label')?.textContent).toContain('Connected');
+    });
+
+    await user.click(screen.getByRole('tab', { name: /code walkthrough/i }));
+    expect(
+      await screen.findByRole('heading', { name: 'Mint HttpOnly session cookie on sign-in' }),
+    ).toBeInTheDocument();
+
+    // Stop 1 starts at line 119 of server.mjs -> top expander shows Expand up 20 + Expand all (118 lines)
+    await user.click(screen.getByRole('button', { name: /↑ Expand up 20/i }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Select line 108' })).toBeInTheDocument();
+    });
+    expect(screen.getByRole('button', { name: /collapse context/i })).toBeInTheDocument();
+
+    // Collapse back to compact diff
+    await user.click(screen.getByRole('button', { name: /collapse context/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Select line 108' })).not.toBeInTheDocument();
+    });
+
+    // Also verify readCodeFileLines directly on Stop 2's index.html
+    const api = createWebDemoApi({
+      getIframe: () => iframe,
+      ...FAST_DEMO_OPTIONS,
+    });
+    const htmlLines = await api.readCodeFileLines!({
+      file: 'examples/demo-app/public/index.html',
+      startLine: 583,
+      endLine: 586,
+    });
+    expect(htmlLines.lines[2]).toContain('<form id="promo-form"');
+    expect(htmlLines.totalLines).toBeGreaterThan(600);
+  });
 });

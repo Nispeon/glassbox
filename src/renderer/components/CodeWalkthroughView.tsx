@@ -1,9 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { buildDiagramLayout } from '../../core/diagram.js';
-import type { CodeWalkthroughTag, WalkthroughSessionState } from '../../core/types.js';
+import type {
+  CodeFileLinesResult,
+  CodeWalkthroughTag,
+  WalkthroughSessionState,
+} from '../../core/types.js';
 import { useI18n } from '../i18n/context.js';
 import { ChatPanel } from './ChatPanel.js';
-import { DiffHunkCard, type DiffAskTarget } from './DiffHunkCard.js';
+import {
+  DiffHunkCard,
+  type DiffAskTarget,
+  type ExpandContextRequest,
+} from './DiffHunkCard.js';
 import { DiffThemeControls } from './DiffThemeControls.js';
 import { FlowDiagram } from './FlowDiagram.js';
 import {
@@ -29,6 +37,7 @@ export interface CodeWalkthroughViewProps {
   onSendMessage: (text: string) => void;
   onJumpToLiveStep?: (stepId: string) => void;
   onLinkClick?: (url: string, label: string) => void;
+  onExpandContext?: (req: ExpandContextRequest) => Promise<CodeFileLinesResult>;
 }
 
 const TAG_CLASSES: Record<CodeWalkthroughTag, string | null> = {
@@ -62,6 +71,7 @@ export function CodeWalkthroughView({
   onSendMessage,
   onJumpToLiveStep,
   onLinkClick,
+  onExpandContext,
 }: CodeWalkthroughViewProps) {
   const { t } = useI18n();
   const cw = session.codeWalkthrough;
@@ -413,6 +423,7 @@ export function CodeWalkthroughView({
                     selectionActive={activeSelectionCardKey === cardKey}
                     onSelectionStart={() => setActiveSelectionCardKey(cardKey)}
                     onAskAboutHunk={handleAskAboutHunk}
+                    {...(onExpandContext ? { onExpandContext } : {})}
                   />
                 );
               })}
@@ -518,6 +529,7 @@ export function CodeWalkthroughView({
                     selectionActive={activeSelectionCardKey === cardKey}
                     onSelectionStart={() => setActiveSelectionCardKey(cardKey)}
                     onAskAboutHunk={handleAskAboutHunk}
+                    {...(onExpandContext ? { onExpandContext } : {})}
                   />
                 );
               })}

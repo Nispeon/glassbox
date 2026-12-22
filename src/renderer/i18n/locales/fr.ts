@@ -225,6 +225,16 @@ export const fr: TranslationCatalog = {
     askAboutRangeButton: (rangeLabel) => `Interroger l’agent sur ${rangeLabel}`,
     clearSelectionAriaLabel: 'Effacer la sélection de lignes',
     clearButton: 'Effacer',
+    expandLinesButton: (count) => (count === 1 ? 'Déplier 1 ligne' : `Déplier ${count} lignes`),
+    expandUpButton: (count) => `Déplier ${count} au-dessus`,
+    expandDownButton: (count) => `Déplier ${count} en dessous`,
+    expandAllButton: (count) =>
+      count === 1 ? 'Tout déplier (1 ligne)' : `Tout déplier (${count} lignes)`,
+    collapseContextButton: 'Replier le contexte',
+    collapseContextTitle: 'Réinitialiser les lignes de contexte dépliées',
+    expandingContextLabel: 'Chargement du contexte…',
+    expandErrorFallback: 'Impossible de charger les lignes de contexte supplémentaires.',
+    dismissExpandErrorAriaLabel: 'Fermer l’erreur de dépliage du contexte',
   },
   tour: {
     dialogAriaLabel: 'Visite guidée Glassbox',

@@ -1,10 +1,15 @@
+import demoAppRawHtml from '../../examples/demo-app/public/index.html?raw';
+import demoServerRawMjs from '../../examples/demo-app/server.mjs?raw';
 import {
   exportCodeWalkthroughToHtml,
   exportCodeWalkthroughToMarkdown,
 } from '../core/code-walkthrough-export.js';
+import { sliceTextLines } from '../core/diff-context.js';
 import { createWalkthroughEngine } from '../core/engine.js';
 import type {
   ChatMessage,
+  CodeFileLinesRequest,
+  CodeFileLinesResult,
   UserEventContext,
   WalkthroughSessionState,
 } from '../core/types.js';
@@ -37,6 +42,17 @@ export interface WebDemoApiOptions {
 export interface WebDemoApi extends GlassboxApi {
   whenReady(): Promise<WalkthroughSessionState>;
   start(): Promise<WalkthroughSessionState>;
+}
+
+const DEMO_SOURCE_FILES: Record<string, string> = {
+  'examples/demo-app/server.mjs': demoServerRawMjs,
+  'examples/demo-app/public/index.html': demoAppRawHtml,
+};
+
+function normalizeDemoFilePath(rawFile: string): string {
+  let clean = rawFile.trim();
+  if (clean.startsWith('./')) clean = clean.slice(2);
+  return clean;
 }
 
 function buildContextFromState(state: WalkthroughSessionState): UserEventContext {
@@ -321,6 +337,15 @@ export function createWebDemoApi(opts: WebDemoApiOptions): WebDemoApi {
       const content = exportCodeWalkthroughToHtml(cw);
       triggerBrowserDownload(filename, content, 'text/html;charset=utf-8');
       return { filename, content };
+    },
+
+    async readCodeFileLines(req: CodeFileLinesRequest): Promise<CodeFileLinesResult> {
+      const normalizedFile = normalizeDemoFilePath(req.file);
+      const rawText = DEMO_SOURCE_FILES[normalizedFile];
+      if (rawText === undefined) {
+        throw new Error(`Demo source file not available: "${req.file}"`);
+      }
+      return sliceTextLines(rawText, req.startLine, req.endLine);
     },
 
     async postUserMessage(sessionId: string, text: string): Promise<ChatMessage> {

@@ -4,7 +4,11 @@ import {
   mapMouseButtonToNavAction,
   type BrowserNavAction,
 } from '../core/navigation-gestures.js';
-import type { ChatMessage, WalkthroughSessionState } from '../core/types.js';
+import type {
+  ChatMessage,
+  CodeFileLinesRequest,
+  WalkthroughSessionState,
+} from '../core/types.js';
 import { ChatPanel } from './components/ChatPanel.js';
 import { CodeWalkthroughView } from './components/CodeWalkthroughView.js';
 import { getGuidedTourSteps } from './components/demo-tour-steps.js';
@@ -694,6 +698,22 @@ function AppInner({
               .postUserMessage(session.sessionId, text)
               .then((msg) => setSession((prev) => appendChatMessage(prev, msg)));
           }}
+          {...(resolvedApi?.readCodeFileLines
+            ? {
+                onExpandContext: (
+                  req: Omit<CodeFileLinesRequest, 'repoPath' | 'baseRef' | 'headRef'>,
+                ) => {
+                  const cwPlan = session.codeWalkthrough?.plan;
+                  const repoPath = cwPlan?.repoPath ?? session.plan.repoPath;
+                  return resolvedApi.readCodeFileLines!({
+                    ...req,
+                    ...(repoPath !== undefined ? { repoPath } : {}),
+                    ...(cwPlan?.baseRef !== undefined ? { baseRef: cwPlan.baseRef } : {}),
+                    ...(cwPlan?.headRef !== undefined ? { headRef: cwPlan.headRef } : {}),
+                  });
+                },
+              }
+            : {})}
           onLinkClick={handleChatLinkClick}
           onJumpToLiveStep={(stepId) => {
             if (isTourOpen) {
