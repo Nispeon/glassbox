@@ -508,9 +508,10 @@ export function createIframeBrowserDriver(opts: IframeBrowserDriverOptions): Bro
 
   async function performAction(
     action: StepAction,
-    actionOpts?: { spotlightLabel?: string },
+    actionOpts?: { spotlightLabel?: string; skipTelegraph?: boolean },
   ): Promise<void> {
     const label = actionOpts?.spotlightLabel;
+    const effectiveTelegraphMs = actionOpts?.skipTelegraph ? 0 : telegraphMs;
 
     switch (action.type) {
       case 'goto': {
@@ -522,8 +523,8 @@ export function createIframeBrowserDriver(opts: IframeBrowserDriverOptions): Bro
         const el = await waitForVisibleElement(action.locator, actionTimeoutMs);
         const { win, doc } = requireIframe();
         highlightElement(win, doc, el, label);
-        if (telegraphMs > 0) {
-          await sleep(telegraphMs);
+        if (effectiveTelegraphMs > 0) {
+          await sleep(effectiveTelegraphMs);
         }
         const rect = el.getBoundingClientRect();
         emitClickRipple(win, doc, rect.left + rect.width / 2, rect.top + rect.height / 2);
@@ -538,8 +539,8 @@ export function createIframeBrowserDriver(opts: IframeBrowserDriverOptions): Bro
         const el = await waitForVisibleElement(action.locator, actionTimeoutMs);
         const { win, doc } = requireIframe();
         highlightElement(win, doc, el, label);
-        if (telegraphMs > 0) {
-          await sleep(telegraphMs);
+        if (effectiveTelegraphMs > 0) {
+          await sleep(effectiveTelegraphMs);
         }
         if (typeof el.focus === 'function') {
           el.focus();
@@ -573,8 +574,8 @@ export function createIframeBrowserDriver(opts: IframeBrowserDriverOptions): Bro
         const el = await waitForVisibleElement(action.locator, actionTimeoutMs);
         const { win, doc } = requireIframe();
         highlightElement(win, doc, el, label);
-        if (telegraphMs > 0) {
-          await sleep(telegraphMs);
+        if (effectiveTelegraphMs > 0) {
+          await sleep(effectiveTelegraphMs);
         }
         if (el.tagName.toLowerCase() !== 'select') {
           throw new Error(`Target element is <${el.tagName.toLowerCase()}>, expected <select>`);
@@ -697,6 +698,25 @@ export function createIframeBrowserDriver(opts: IframeBrowserDriverOptions): Bro
         const el = await waitForVisibleElement(action.locator, actionTimeoutMs);
         const { win, doc } = requireIframe();
         highlightElement(win, doc, el, action.label ?? label);
+        return;
+      }
+
+      case 'batch': {
+        if (action.actions.length === 0) {
+          throw new Error('Batch action must contain at least one sub-action');
+        }
+        for (let i = 0; i < action.actions.length; i++) {
+          const subAction = action.actions[i]!;
+          const isLast = i === action.actions.length - 1;
+          try {
+            await performAction(subAction, isLast ? actionOpts : { skipTelegraph: true });
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            throw new Error(
+              `Batch action ${i + 1}/${action.actions.length} (${subAction.type}) failed: ${msg}`,
+            );
+          }
+        }
         return;
       }
     }

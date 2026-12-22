@@ -96,7 +96,7 @@ Glassbox teaches agents in **two complementary layers**:
    - Server-level `instructions` explaining the full `walkthrough_create` → `walkthrough_await_user` → `walkthrough_reply` loop.
    - Strict Zod schemas and descriptions for all 14 tools.
    - A built-in `pr-walkthrough` MCP prompt.
-2. **Optional companion skill ([`skills/walkthrough/SKILL.md`](./skills/walkthrough/SKILL.md)):** Adds richer workflow guidance (how to turn a `git diff` into 3–8 visual beats, choose semantic locators, link `codePointers`, and craft clean layered diagrams).
+2. **Optional companion skill ([`skills/walkthrough/SKILL.md`](./skills/walkthrough/SKILL.md)):** Adds richer workflow guidance (how to turn a `git diff` into 3–8 visual beats, skip unrelated login flows by pre-authenticating with `browser_*`, batch multi-field forms into 1 step with `batch`, choose semantic locators, link `codePointers`, and craft clean layered diagrams).
 
 ### 1. Register the MCP server
 
@@ -157,7 +157,7 @@ Then just ask your agent: *"Walk me through this PR in Glassbox against http://l
 | Name | Type | Purpose |
 | --- | --- | --- |
 | `pr-walkthrough` | Prompt | Guided prompt to turn the current branch diff into a Glassbox walkthrough |
-| `walkthrough_create` | Tool | Create and open a structured live browser walkthrough plan + animated diagram |
+| `walkthrough_create` | Tool | Create and open a structured live browser walkthrough plan (supports `batch` form steps) + animated diagram |
 | `walkthrough_edit_plan` | Tool | Add, update, reorder, or remove live steps, explanations, or diagrams mid-session |
 | `code_walkthrough_create` | Tool | Create or attach a narrative multi-file side-by-side Code Walkthrough from `git diff` |
 | `code_walkthrough_edit` | Tool | Add, update, reorder, or remove Code Walkthrough stops mid-session |

@@ -56,7 +56,12 @@ const NavigateBodySchema = z.object({
 
 const ActionBodySchema = z.object({
   action: StepActionSchema,
-  opts: z.object({ spotlightLabel: z.string().optional() }).optional(),
+  opts: z
+    .object({
+      spotlightLabel: z.string().optional(),
+      skipTelegraph: z.boolean().optional(),
+    })
+    .optional(),
 });
 
 const HighlightBodySchema = z.union([

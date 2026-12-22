@@ -80,6 +80,14 @@ function formatActionPill(
         detail: action.label ? `${target} — ${action.label}` : target,
       };
     }
+    case 'batch':
+      return {
+        verb: actionsCopy.batchVerb,
+        detail: actionsCopy.batchDetail(
+          action.actions.length,
+          action.actions.map((sub) => sub.type),
+        ),
+      };
   }
 }
 

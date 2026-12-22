@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createWalkthroughEngine } from '../../src/core/engine.js';
+import { StepActionSchema, WalkthroughPlanSchema } from '../../src/core/schemas.js';
 import type {
   BrowserCaptureBundle,
   BrowserDriver,
@@ -28,6 +29,7 @@ function createFakeBrowser() {
     consoleLogs: [],
   };
   let nextActionError: Error | null = null;
+  let queuedActionErrors: Array<Error | null> = [];
   let nextEndCaptureError: Error | null = null;
 
   const driver: BrowserDriver = {
@@ -35,8 +37,15 @@ function createFakeBrowser() {
       calls.push({ method: 'goto', args: [url] });
       currentUrl = url;
     },
-    async performAction(action: StepAction, opts?: { spotlightLabel?: string }) {
+    async performAction(
+      action: StepAction,
+      opts?: { spotlightLabel?: string; skipTelegraph?: boolean },
+    ) {
       calls.push({ method: 'performAction', args: [action, opts] });
+      const queued = queuedActionErrors.shift();
+      if (queued) {
+        throw queued;
+      }
       if (nextActionError) {
         const err = nextActionError;
         nextActionError = null;
@@ -102,6 +111,12 @@ function createFakeBrowser() {
     },
     failNextAction(err: Error) {
       nextActionError = err;
+    },
+    queueActionError(callOffset: number, err: Error) {
+      while (queuedActionErrors.length <= callOffset) {
+        queuedActionErrors.push(null);
+      }
+      queuedActionErrors[callOffset] = err;
     },
     failNextEndCapture(err: Error) {
       nextEndCaptureError = err;
@@ -930,6 +945,190 @@ describe('WalkthroughEngine', () => {
         title: 'Track metrics',
         files: ['src/metrics.ts'],
       });
+    });
+  });
+
+  describe('Batch step actions', () => {
+    it('executes sub-actions sequentially with fast intermediate mode and records one step snapshot', async () => {
+      const browser = createFakeBrowser();
+      const { clock } = createFakeClock(100_000);
+      const engine = createWalkthroughEngine({ browser: browser.driver, clock });
+
+      browser.setCaptureBundle({
+        network: [
+          {
+            id: 'net-batch-1',
+            method: 'POST',
+            url: 'http://localhost:3000/api/orders',
+            resourceType: 'Fetch',
+            status: 201,
+            timestamp: 100_050,
+          },
+        ],
+        webSockets: [],
+        consoleLogs: [],
+      });
+
+      const plan: WalkthroughPlan = {
+        title: 'Batch form submission',
+        baseUrl: 'http://localhost:3000',
+        steps: [
+          {
+            id: 's-batch',
+            title: 'Submit order form',
+            headline: 'Fills email, role, and submits order in one cohesive step.',
+            spotlightLabel: 'Create Order',
+            action: {
+              type: 'batch',
+              actions: [
+                { type: 'goto', url: '/checkout' },
+                {
+                  type: 'fill',
+                  locator: { by: 'label', label: 'Email' },
+                  value: 'ada@example.com',
+                },
+                {
+                  type: 'select',
+                  locator: { by: 'label', label: 'Plan' },
+                  value: 'pro',
+                },
+                {
+                  type: 'click',
+                  locator: { by: 'role', role: 'button', name: 'Submit' },
+                },
+              ],
+            },
+            highlights: [
+              { locator: { by: 'testId', testId: 'order-status' }, label: 'Order created' },
+            ],
+          },
+        ],
+      };
+
+      const session = engine.createSession(plan);
+      const after = await engine.runStep(session.sessionId, 0);
+
+      expect(after.steps[0]?.status).toBe('paused');
+      expect(after.steps[0]?.snapshot?.network).toHaveLength(1);
+      expect(after.steps[0]?.snapshot?.url).toBe('http://localhost:3000/checkout');
+
+      const performCalls = browser.calls.filter((c) => c.method === 'performAction');
+      expect(performCalls).toEqual([
+        {
+          method: 'performAction',
+          args: [{ type: 'goto', url: 'http://localhost:3000/checkout' }, { skipTelegraph: true }],
+        },
+        {
+          method: 'performAction',
+          args: [
+            { type: 'fill', locator: { by: 'label', label: 'Email' }, value: 'ada@example.com' },
+            { skipTelegraph: true },
+          ],
+        },
+        {
+          method: 'performAction',
+          args: [
+            { type: 'select', locator: { by: 'label', label: 'Plan' }, value: 'pro' },
+            { skipTelegraph: true },
+          ],
+        },
+        {
+          method: 'performAction',
+          args: [
+            { type: 'click', locator: { by: 'role', role: 'button', name: 'Submit' } },
+            { spotlightLabel: 'Create Order' },
+          ],
+        },
+      ]);
+
+      const methods = browser.calls.map((c) => c.method);
+      expect(methods.filter((m) => m === 'beginStepCapture')).toHaveLength(1);
+      expect(methods.filter((m) => m === 'endStepCapture')).toHaveLength(1);
+      expect(methods.filter((m) => m === 'highlightMany')).toHaveLength(1);
+      expect(methods.filter((m) => m === 'captureScreenshot')).toHaveLength(1);
+    });
+
+    it('stops immediately and reports sub-action index and type when a middle sub-action fails', async () => {
+      const browser = createFakeBrowser();
+      const { clock } = createFakeClock(105_000);
+      const engine = createWalkthroughEngine({ browser: browser.driver, clock });
+
+      const plan: WalkthroughPlan = {
+        title: 'Batch failure test',
+        baseUrl: 'http://localhost:3000',
+        steps: [
+          {
+            id: 's-batch-fail',
+            title: 'Submit checkout',
+            headline: 'Fills fields and submits.',
+            action: {
+              type: 'batch',
+              actions: [
+                { type: 'fill', locator: { by: 'label', label: 'Email' }, value: 'ada@example.com' },
+                { type: 'fill', locator: { by: 'label', label: 'Coupon' }, value: 'SAVE20' },
+                { type: 'select', locator: { by: 'label', label: 'Country' }, value: 'FR' },
+                { type: 'click', locator: { by: 'role', role: 'button', name: 'Submit' } },
+              ],
+            },
+          },
+        ],
+      };
+
+      const session = engine.createSession(plan);
+      browser.queueActionError(1, new Error('Element with label "Coupon" not found'));
+
+      const after = await engine.runStep(session.sessionId, 0);
+
+      expect(after.steps[0]?.status).toBe('failed');
+      expect(after.steps[0]?.error).toBe(
+        'Batch action 2/4 (fill) failed: Element with label "Coupon" not found',
+      );
+      expect(after.steps[0]?.snapshot).toBeDefined();
+
+      const performCalls = browser.calls.filter((c) => c.method === 'performAction');
+      expect(performCalls).toHaveLength(2);
+    });
+
+    it('rejects empty batch actions and nested batch actions in Zod schema validation', () => {
+      expect(() =>
+        StepActionSchema.parse({
+          type: 'batch',
+          actions: [],
+        }),
+      ).toThrow();
+
+      expect(() =>
+        StepActionSchema.parse({
+          type: 'batch',
+          actions: [
+            {
+              type: 'batch',
+              actions: [{ type: 'click', locator: { by: 'text', text: 'Go' } }],
+            },
+          ],
+        }),
+      ).toThrow();
+
+      expect(() =>
+        WalkthroughPlanSchema.parse({
+          title: 'Too many actions',
+          baseUrl: 'http://localhost:3000',
+          steps: [
+            {
+              id: 's1',
+              title: 'Oversized batch',
+              headline: 'Has 21 actions.',
+              action: {
+                type: 'batch',
+                actions: Array.from({ length: 21 }, () => ({
+                  type: 'wait',
+                  ms: 10,
+                })),
+              },
+            },
+          ],
+        }),
+      ).toThrow();
     });
   });
 });

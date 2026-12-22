@@ -7,7 +7,7 @@ Glassbox contains **no LLM API keys and no harness-specific code**. Whichever co
 Glassbox teaches agents in two complementary layers:
 
 1. **Built into the MCP server (`dist/mcp/cli.mjs`):** On connect, the MCP handshake automatically delivers server-level `instructions`, strict Zod schemas for every tool, and a built-in `pr-walkthrough` prompt. Even an agent with no skill installed knows how to create walkthroughs and run the chat loop.
-2. **Companion Skill ([`skills/walkthrough/SKILL.md`](../skills/walkthrough/SKILL.md)):** Adds practical workflow guidance—turning a `git diff` into 3–8 visual beats, choosing semantic locators, linking real `codePointers`, and authoring crisp layered diagrams and code stops.
+2. **Companion Skill ([`skills/walkthrough/SKILL.md`](../skills/walkthrough/SKILL.md)):** Adds practical workflow guidance—turning a `git diff` into 3–8 visual beats, skipping unrelated login flows via `browser_*` pre-authentication, batching multi-field forms into 1 step with `action: { type: "batch", actions: [...] }`, choosing semantic locators, linking real `codePointers`, and authoring crisp layered diagrams and code stops.
 
 ## The Live Interactive Loop
 

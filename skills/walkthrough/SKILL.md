@@ -20,7 +20,9 @@ Give a product-minded, visual developer a crisp, step-by-step live browser tour 
      - The exact file + line ranges (`fileRef` / `codePointers`) worth linking.
    - Determine the local app URL (e.g., `http://localhost:3000`). If the app isn't running yet, ask or start the dev server first.
 
-2. **Design a tight, visual step plan (3–8 steps)**
+2. **Pre-authenticate if needed, then design a tight, visual step plan (3–8 steps)**
+   - **Skip unrelated login & setup steps:** If authentication or onboarding is **not** part of the PR diff under review, do **not** put login steps in `walkthrough_create`. Instead, use `browser_navigate` + `browser_fill` + `browser_click` **before** calling `walkthrough_create` (or rely on Glassbox's persistent Chromium session cookies), and start Step 1 directly on the feature page.
+   - **Fill forms in a single `batch` step:** When form entry **is** part of the feature (or when an auth flow itself is under review), use `action: { type: "batch", actions: [...] }` to fill all inputs and submit in **1 single step** (fast intermediate fills, full spotlight/telegraph on the final action, single network capture & snapshot). Only split individual fields into separate steps if a field triggers distinct backend/validation behavior worth spotlighting.
    - Keep each step's `headline` to **1–2 punchy sentences** (what happens on screen + what happens in the backend).
    - Put deeper reasoning in `explanation` (it stays collapsed by default until the user unfurls it).
    - Prefer resilient semantic locators (`role` + `name`, `label`, `placeholder`, `testId`, `text`) over brittle CSS paths.
@@ -51,6 +53,18 @@ Give a product-minded, visual developer a crisp, step-by-step live browser tour 
 
 ## Writing Great Walkthroughs
 
+- **Skip unrelated login & setup steps:** Never burn Steps 1–4 logging into an app when auth didn't change in the PR. Pre-authenticate with `browser_navigate` / `browser_fill` / `browser_click` before `walkthrough_create` (Glassbox's persistent Chromium profile preserves cookies across runs) and begin Step 1 on the actual feature.
+- **Batch multi-field forms into 1 step:** When a form submission is part of the demo, group inputs + submit into a single `batch` action (up to 20 atomic sub-actions) so Glassbox fills intermediate fields instantaneously, spotlights the final submit action, and captures all resulting API calls in one snapshot:
+  ```json
+  "action": {
+    "type": "batch",
+    "actions": [
+      { "type": "fill", "locator": { "by": "label", "label": "Email" }, "value": "ada@example.com" },
+      { "type": "fill", "locator": { "by": "label", "label": "Coupon" }, "value": "SAVE20" },
+      { "type": "click", "locator": { "by": "role", "role": "button", "name": "Create Order" } }
+    ]
+  }
+  ```
 - **Show, don't essay:** Headlines should take 3 seconds to read. Let the live browser, spotlight, animated diagram, and captured network payloads carry the weight.
-- **One meaningful beat per step:** Don't split filling 5 form fields into 5 boring steps unless each triggers distinct backend behavior; group simple setup or highlight the submit/state-change beats clearly.
+- **One meaningful beat per step:** Don't split filling 5 form fields into 5 boring steps unless a specific field triggers distinct backend or validation behavior worth spotlighting.
 - **Link real code:** Populate `codePointers` with actual `file`, `lines`, and short `summary` from the PR diff so the user can verify backend logic in one click.

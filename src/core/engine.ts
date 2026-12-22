@@ -9,6 +9,7 @@ import {
   WalkthroughPlanSchema,
 } from './schemas.js';
 import type {
+  AtomicStepAction,
   BrowserCaptureBundle,
   BrowserDriver,
   ChatMessage,
@@ -146,7 +147,7 @@ function validateCodePlan(plan: CodeWalkthroughPlan): CodeWalkthroughPlan {
   return parsed;
 }
 
-function resolveStepAction(action: StepAction, baseUrl: string): StepAction {
+function resolveAtomicStepAction(action: AtomicStepAction, baseUrl: string): AtomicStepAction {
   if (action.type === 'goto') {
     return {
       ...action,
@@ -154,6 +155,16 @@ function resolveStepAction(action: StepAction, baseUrl: string): StepAction {
     };
   }
   return action;
+}
+
+function resolveStepAction(action: StepAction, baseUrl: string): StepAction {
+  if (action.type === 'batch') {
+    return {
+      type: 'batch',
+      actions: action.actions.map((subAction) => resolveAtomicStepAction(subAction, baseUrl)),
+    };
+  }
+  return resolveAtomicStepAction(action, baseUrl);
 }
 
 function buildUserEventContext(state: WalkthroughSessionState): UserEventContext {
@@ -809,7 +820,28 @@ export function createWalkthroughEngine(deps: WalkthroughEngineDeps): Walkthroug
 
       try {
         await browser.beginStepCapture();
-        await browser.performAction(action, { spotlightLabel });
+        if (action.type === 'batch') {
+          if (action.actions.length === 0) {
+            throw new Error('Batch action must contain at least one sub-action');
+          }
+          for (let i = 0; i < action.actions.length; i++) {
+            const subAction = action.actions[i]!;
+            const isLast = i === action.actions.length - 1;
+            try {
+              await browser.performAction(
+                subAction,
+                isLast ? { spotlightLabel } : { skipTelegraph: true },
+              );
+            } catch (err) {
+              const msg = err instanceof Error ? err.message : String(err);
+              throw new Error(
+                `Batch action ${i + 1}/${action.actions.length} (${subAction.type}) failed: ${msg}`,
+              );
+            }
+          }
+        } else {
+          await browser.performAction(action, { spotlightLabel });
+        }
         if (step.spec.highlights && step.spec.highlights.length > 0) {
           await browser.highlightMany(step.spec.highlights);
         }

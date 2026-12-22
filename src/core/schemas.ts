@@ -37,7 +37,7 @@ export const StepHighlightSpecSchema = z.object({
   label: z.string().optional(),
 });
 
-export const StepActionSchema = z.discriminatedUnion('type', [
+const atomicStepActionSchemas = [
   z.object({ type: z.literal('goto'), url: z.string().min(1) }),
   z.object({ type: z.literal('click'), locator: ElementLocatorSchema }),
   z.object({ type: z.literal('fill'), locator: ElementLocatorSchema, value: z.string() }),
@@ -62,6 +62,16 @@ export const StepActionSchema = z.discriminatedUnion('type', [
     type: z.literal('highlight'),
     locator: ElementLocatorSchema,
     label: z.string().optional(),
+  }),
+] as const;
+
+export const AtomicStepActionSchema = z.discriminatedUnion('type', atomicStepActionSchemas);
+
+export const StepActionSchema = z.discriminatedUnion('type', [
+  ...atomicStepActionSchemas,
+  z.object({
+    type: z.literal('batch'),
+    actions: z.array(AtomicStepActionSchema).min(1).max(20),
   }),
 ]);
 

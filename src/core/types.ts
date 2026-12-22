@@ -11,7 +11,7 @@ export interface StepHighlightSpec {
   label?: string;
 }
 
-export type StepAction =
+export type AtomicStepAction =
   | { type: 'goto'; url: string }
   | { type: 'click'; locator: ElementLocator }
   | { type: 'fill'; locator: ElementLocator; value: string }
@@ -28,6 +28,13 @@ export type StepAction =
       type: 'highlight';
       locator: ElementLocator;
       label?: string;
+    };
+
+export type StepAction =
+  | AtomicStepAction
+  | {
+      type: 'batch';
+      actions: AtomicStepAction[];
     };
 
 export type DiagramLayer = 'browser' | 'api' | 'service' | 'db' | 'external';
@@ -347,7 +354,10 @@ export interface BrowserCaptureBundle {
 
 export interface BrowserDriver {
   goto(url: string): Promise<void>;
-  performAction(action: StepAction, opts?: { spotlightLabel?: string }): Promise<void>;
+  performAction(
+    action: StepAction,
+    opts?: { spotlightLabel?: string; skipTelegraph?: boolean },
+  ): Promise<void>;
   highlight(locator: ElementLocator, label?: string, opts?: { append?: boolean }): Promise<void>;
   highlightMany(targets: StepHighlightSpec[]): Promise<void>;
   clearHighlight(): Promise<void>;
