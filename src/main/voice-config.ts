@@ -66,7 +66,13 @@ export function validateLoopbackEndpointUrl(rawUrl: string): string {
     );
   }
 
-  return trimmed.replace(/\/+$/, '');
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+    throw new Error(
+      'Local endpoint URL must not include credentials, query parameters, or fragments.',
+    );
+  }
+
+  return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`;
 }
 
 function cloneDefaultConfig(): VoiceConfig {

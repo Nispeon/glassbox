@@ -30,39 +30,46 @@ export interface CuratedPiperVoice {
   locale: VoiceLocale;
   onnxUrl: string;
   configUrl: string;
-  onnxSha256?: string;
-  configSha256?: string;
+  onnxSha256: string;
+  configSha256: string;
 }
+
+export const PIPER_VOICES_REVISION = '97f2183611472245675bc257b5849a85ad0e853e';
 
 export const CURATED_PIPER_VOICES: Record<VoiceLocale, CuratedPiperVoice> = {
   en: {
     id: 'en_US-lessac-medium',
     label: 'Lessac (English US — Piper)',
     locale: 'en',
-    onnxUrl:
-      'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx',
-    configUrl:
-      'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx.json',
+    onnxUrl: `https://huggingface.co/rhasspy/piper-voices/resolve/${PIPER_VOICES_REVISION}/en/en_US/lessac/medium/en_US-lessac-medium.onnx`,
+    configUrl: `https://huggingface.co/rhasspy/piper-voices/resolve/${PIPER_VOICES_REVISION}/en/en_US/lessac/medium/en_US-lessac-medium.onnx.json`,
+    onnxSha256: '5efe09e69902187827af646e1a6e9d269dee769f9877d17b16b1b46eeaaf019f',
+    configSha256: 'efe19c417bed055f2d69908248c6ba650fa135bc868b0e6abb3da181dab690a0',
   },
   fr: {
     id: 'fr_FR-siwis-medium',
     label: 'Siwis (Français — Piper)',
     locale: 'fr',
-    onnxUrl:
-      'https://huggingface.co/rhasspy/piper-voices/resolve/main/fr/fr_FR/siwis/medium/fr_FR-siwis-medium.onnx',
-    configUrl:
-      'https://huggingface.co/rhasspy/piper-voices/resolve/main/fr/fr_FR/siwis/medium/fr_FR-siwis-medium.onnx.json',
+    onnxUrl: `https://huggingface.co/rhasspy/piper-voices/resolve/${PIPER_VOICES_REVISION}/fr/fr_FR/siwis/medium/fr_FR-siwis-medium.onnx`,
+    configUrl: `https://huggingface.co/rhasspy/piper-voices/resolve/${PIPER_VOICES_REVISION}/fr/fr_FR/siwis/medium/fr_FR-siwis-medium.onnx.json`,
+    onnxSha256: 'b1d946fd68d0347155fa59bce0a018924abbef3c1561181db45ca463d83963ef',
+    configSha256: '3b3efdbcdcae930c40d8255527170ec5c87bf05e510b67f53d75fd028df40f43',
   },
   es: {
     id: 'es_ES-davefx-medium',
     label: 'Davefx (Español — Piper)',
     locale: 'es',
-    onnxUrl:
-      'https://huggingface.co/rhasspy/piper-voices/resolve/main/es/es_ES/davefx/medium/es_ES-davefx-medium.onnx',
-    configUrl:
-      'https://huggingface.co/rhasspy/piper-voices/resolve/main/es/es_ES/davefx/medium/es_ES-davefx-medium.onnx.json',
+    onnxUrl: `https://huggingface.co/rhasspy/piper-voices/resolve/${PIPER_VOICES_REVISION}/es/es_ES/davefx/medium/es_ES-davefx-medium.onnx`,
+    configUrl: `https://huggingface.co/rhasspy/piper-voices/resolve/${PIPER_VOICES_REVISION}/es/es_ES/davefx/medium/es_ES-davefx-medium.onnx.json`,
+    onnxSha256: 'd2c9224e122321aac3c33343957fff4d0f465226cb74c66b0f520ca3f8c0dd07',
+    configSha256: '7d82d069eccca0f87963bd23c33166fe1ef6d24a6b231543931bfe692397f256',
   },
 };
+
+export const PIPER_BINARY_SHA256 = {
+  x86_64: 'a50cb45f355b7af1f6d758c1b360717877ba0a398cc8cbe6d2a7a3a26e225992',
+  aarch64: 'fea0fd2d87c54dbc7078d0f878289f404bd4d6eea6e7444a77835d1537ab88eb',
+} as const;
 
 export const OPENAI_VOICES = ['alloy', 'nova', 'shimmer', 'echo', 'onyx', 'fable'] as const;
 
@@ -83,6 +90,7 @@ const OPENAI_VOICE_SET = new Set<string>(OPENAI_VOICES);
 const ELEVENLABS_VOICE_SET = new Set<string>(ELEVENLABS_VOICES.map((v) => v.id));
 
 const PIPER_RELEASE_TAG = '2023.11.14-2';
+const DEFAULT_SPAWN_TIMEOUT_MS = 30_000;
 
 export type SpawnImpl = typeof spawn;
 export type WhichImpl = (command: string) => string | null;
@@ -95,6 +103,9 @@ export interface VoiceServiceOptions {
   whichImpl?: WhichImpl;
   platform?: NodeJS.Platform;
   arch?: string;
+  piperVoices?: Partial<Record<VoiceLocale, CuratedPiperVoice>>;
+  piperBinarySha256?: Partial<Record<'x86_64' | 'aarch64', string>>;
+  spawnTimeoutMs?: number;
 }
 
 export interface VoiceGetStatusOptions {
@@ -295,6 +306,7 @@ function runSpawn(
   command: string,
   args: string[],
   stdinText?: string,
+  timeoutMs: number = DEFAULT_SPAWN_TIMEOUT_MS,
 ): Promise<{ stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
     const child = spawnImpl(command, args, {
@@ -303,6 +315,27 @@ function runSpawn(
 
     const stdoutChunks: Buffer[] = [];
     const stderrChunks: Buffer[] = [];
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const clearSpawnTimer = () => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    };
+
+    timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      timer = null;
+      try {
+        child.kill?.('SIGKILL');
+      } catch {
+        // Ignore errors if the child already exited.
+      }
+      reject(new Error(`${path.basename(command)} timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
 
     child.stdout?.on('data', (chunk: Buffer | string) => {
       stdoutChunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
@@ -312,10 +345,16 @@ function runSpawn(
     });
 
     child.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      clearSpawnTimer();
       reject(err);
     });
 
     child.on('close', (code) => {
+      if (settled) return;
+      settled = true;
+      clearSpawnTimer();
       const stdout = Buffer.concat(stdoutChunks).toString('utf8');
       const stderr = Buffer.concat(stderrChunks).toString('utf8');
       if (code === 0) {
@@ -366,6 +405,20 @@ export function createVoiceService(options: VoiceServiceOptions): VoiceService {
   const whichImpl = options.whichImpl ?? defaultWhich;
   const platform = options.platform ?? process.platform;
   const arch = options.arch ?? process.arch;
+  const piperVoices: Record<VoiceLocale, CuratedPiperVoice> = {
+    ...CURATED_PIPER_VOICES,
+    ...options.piperVoices,
+  };
+  const piperBinarySha256: Record<'x86_64' | 'aarch64', string> = {
+    ...PIPER_BINARY_SHA256,
+    ...options.piperBinarySha256,
+  };
+  const spawnTimeoutMs =
+    options.spawnTimeoutMs !== undefined &&
+    Number.isFinite(options.spawnTimeoutMs) &&
+    options.spawnTimeoutMs > 0
+      ? Math.round(options.spawnTimeoutMs)
+      : DEFAULT_SPAWN_TIMEOUT_MS;
 
   const modelsDir = path.join(cacheDir, 'models');
   const binDir = path.join(cacheDir, 'bin');
@@ -401,7 +454,7 @@ export function createVoiceService(options: VoiceServiceOptions): VoiceService {
 
   function getInstalledLocales(): VoiceLocale[] {
     return VOICE_LOCALES.filter((locale) => {
-      const model = CURATED_PIPER_VOICES[locale];
+      const model = piperVoices[locale];
       return (
         isRegularFile(path.join(modelsDir, `${model.id}.onnx`)) &&
         isRegularFile(path.join(modelsDir, `${model.id}.onnx.json`))
@@ -414,7 +467,7 @@ export function createVoiceService(options: VoiceServiceOptions): VoiceService {
     const catalog: VoiceOption[] = [];
 
     for (const locale of VOICE_LOCALES) {
-      const piper = CURATED_PIPER_VOICES[locale];
+      const piper = piperVoices[locale];
       catalog.push({
         id: piper.id,
         label: piper.label,
@@ -542,13 +595,14 @@ export function createVoiceService(options: VoiceServiceOptions): VoiceService {
 
     const tarArch = arch === 'x64' ? 'x86_64' : 'aarch64';
     const tarballUrl = `https://github.com/rhasspy/piper/releases/download/${PIPER_RELEASE_TAG}/piper_linux_${tarArch}.tar.gz`;
+    const tarballSha256 = piperBinarySha256[tarArch];
 
     fs.mkdirSync(binDir, { recursive: true });
     const tmpTarPath = path.join(binDir, `piper_linux_${tarArch}.tar.gz.tmp-${process.pid}-${Date.now()}`);
 
     try {
-      await downloadToFile(fetchImpl, tarballUrl, tmpTarPath);
-      await runSpawn(spawnImpl, 'tar', ['-xzf', tmpTarPath, '-C', binDir]);
+      await downloadToFile(fetchImpl, tarballUrl, tmpTarPath, { sha256: tarballSha256 });
+      await runSpawn(spawnImpl, 'tar', ['-xzf', tmpTarPath, '-C', binDir], undefined, spawnTimeoutMs);
       if (isRegularFile(cachedPiperPath)) {
         fs.chmodSync(cachedPiperPath, 0o755);
       }
@@ -563,24 +617,14 @@ export function createVoiceService(options: VoiceServiceOptions): VoiceService {
 
   async function installLocalVoice(rawLocale: VoiceLocale): Promise<VoiceRuntimeStatus> {
     const locale = VoiceLocaleSchema.parse(rawLocale);
-    const model = CURATED_PIPER_VOICES[locale];
+    const model = piperVoices[locale];
 
     fs.mkdirSync(modelsDir, { recursive: true });
     const onnxDest = path.join(modelsDir, `${model.id}.onnx`);
     const configDest = path.join(modelsDir, `${model.id}.onnx.json`);
 
-    await downloadToFile(
-      fetchImpl,
-      model.onnxUrl,
-      onnxDest,
-      model.onnxSha256 ? { sha256: model.onnxSha256 } : undefined,
-    );
-    await downloadToFile(
-      fetchImpl,
-      model.configUrl,
-      configDest,
-      model.configSha256 ? { sha256: model.configSha256 } : undefined,
-    );
+    await downloadToFile(fetchImpl, model.onnxUrl, onnxDest, { sha256: model.onnxSha256 });
+    await downloadToFile(fetchImpl, model.configUrl, configDest, { sha256: model.configSha256 });
     await ensurePiperBinaryInstalled();
 
     return getStatus();
@@ -609,7 +653,7 @@ export function createVoiceService(options: VoiceServiceOptions): VoiceService {
   ): Promise<VoiceSynthesisResult> {
     const endpointUrl = validateLoopbackEndpointUrl(config.localEndpointUrl);
     const voice =
-      req.voiceId ?? (config.voiceByLocale[req.locale] || CURATED_PIPER_VOICES[req.locale].id);
+      req.voiceId ?? (config.voiceByLocale[req.locale] || piperVoices[req.locale].id);
 
     const response = await fetchImpl(`${endpointUrl}/audio/speech`, {
       method: 'POST',
@@ -653,7 +697,7 @@ export function createVoiceService(options: VoiceServiceOptions): VoiceService {
       );
     }
 
-    const curatedId = CURATED_PIPER_VOICES[req.locale].id;
+    const curatedId = piperVoices[req.locale].id;
     const requestedCandidate = (req.voiceId ?? config.voiceByLocale[req.locale]).trim();
     const safeCandidate =
       requestedCandidate && path.basename(requestedCandidate) === requestedCandidate
@@ -681,6 +725,7 @@ export function createVoiceService(options: VoiceServiceOptions): VoiceService {
         piperBin,
         ['--model', onnxPath, '--output_file', tmpWav, '--length_scale', lengthScale],
         req.text,
+        spawnTimeoutMs,
       );
 
       const wavBytes = new Uint8Array(fs.readFileSync(tmpWav));
@@ -859,7 +904,7 @@ export function createVoiceService(options: VoiceServiceOptions): VoiceService {
             })()
           : [tmpAudio, '--language', req.locale, '--output_format', 'txt', '--output_dir', tmpDir];
 
-      const { stdout } = await runSpawn(spawnImpl, whisperBin.path, args);
+      const { stdout } = await runSpawn(spawnImpl, whisperBin.path, args, undefined, spawnTimeoutMs);
 
       const txtCandidates = fs.readdirSync(tmpDir).filter((name) => name.endsWith('.txt'));
       if (txtCandidates[0]) {

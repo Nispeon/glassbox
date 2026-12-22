@@ -11,6 +11,8 @@ import {
   createVoiceService,
   CURATED_PIPER_VOICES,
   downloadToFile,
+  PIPER_BINARY_SHA256,
+  PIPER_VOICES_REVISION,
   type SpawnImpl,
 } from '../../src/main/voice-providers.js';
 
@@ -178,6 +180,20 @@ describe('voice-config store', () => {
       /http: and https:/i,
     );
     expect(() => store.update({ localEndpointUrl: 'not a url' })).toThrow(/invalid local endpoint/i);
+
+    // Reject embedded credentials, query parameters, and fragments
+    expect(() => store.update({ localEndpointUrl: 'http://user:pass@127.0.0.1:8880/v1' })).toThrow(
+      /credentials, query parameters, or fragments/i,
+    );
+    expect(() => store.update({ localEndpointUrl: 'http://user@localhost:8880/v1' })).toThrow(
+      /credentials, query parameters, or fragments/i,
+    );
+    expect(() => store.update({ localEndpointUrl: 'http://127.0.0.1:8880/v1?token=abc' })).toThrow(
+      /credentials, query parameters, or fragments/i,
+    );
+    expect(() => store.update({ localEndpointUrl: 'http://127.0.0.1:8880/v1#section' })).toThrow(
+      /credentials, query parameters, or fragments/i,
+    );
   });
 
   it('preserves original permissions of a pre-existing parent directory when saving voice.json', () => {
@@ -561,17 +577,30 @@ describe('voice-providers service', () => {
     const { configStore, cacheDir } = setupTestEnv();
     const downloadedUrls: string[] = [];
 
+    const mockOnnxBytes = new Uint8Array([1, 2, 3, 4]);
+    const mockConfigBytes = new TextEncoder().encode(JSON.stringify({ audio: { sample_rate: 22050 } }));
+    const mockTarBytes = new Uint8Array([0x1f, 0x8b, 0x08]);
+    const mockOnnxSha = crypto.createHash('sha256').update(mockOnnxBytes).digest('hex');
+    const mockConfigSha = crypto.createHash('sha256').update(mockConfigBytes).digest('hex');
+    const mockTarSha = crypto.createHash('sha256').update(mockTarBytes).digest('hex');
+
+    const testVoices = {
+      en: { ...CURATED_PIPER_VOICES.en, onnxSha256: mockOnnxSha, configSha256: mockConfigSha },
+      fr: { ...CURATED_PIPER_VOICES.fr, onnxSha256: mockOnnxSha, configSha256: mockConfigSha },
+      es: { ...CURATED_PIPER_VOICES.es, onnxSha256: mockOnnxSha, configSha256: mockConfigSha },
+    };
+
     const fetchImpl: typeof fetch = async (input) => {
       const url = typeof input === 'string' ? input : input.toString();
       downloadedUrls.push(url);
       if (url.endsWith('.onnx.json')) {
-        return new Response(JSON.stringify({ audio: { sample_rate: 22050 } }), { status: 200 });
+        return new Response(mockConfigBytes, { status: 200 });
       }
       if (url.endsWith('.onnx')) {
-        return new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 });
+        return new Response(mockOnnxBytes, { status: 200 });
       }
       if (url.endsWith('.tar.gz')) {
-        return new Response(new Uint8Array([0x1f, 0x8b, 0x08]), { status: 200 });
+        return new Response(mockTarBytes, { status: 200 });
       }
       return new Response('Not Found', { status: 404 });
     };
@@ -582,6 +611,7 @@ describe('voice-providers service', () => {
       cacheDir,
       fetchImpl,
       whichImpl: (cmd) => (cmd === 'piper' ? '/usr/bin/piper' : null),
+      piperVoices: testVoices,
     });
 
     expect(svcWithPathPiper.getStatus().providers['local-neural'].available).toBe(false);
@@ -626,6 +656,8 @@ describe('voice-providers service', () => {
       whichImpl: () => null,
       platform: 'linux',
       arch: 'x64',
+      piperVoices: testVoices,
+      piperBinarySha256: { x86_64: mockTarSha },
     });
 
     const afterEnInstall = await svcLinuxNoPiper.installLocalVoice('en');
@@ -657,10 +689,74 @@ describe('voice-providers service', () => {
       whichImpl: () => null,
       platform: 'darwin',
       arch: 'arm64',
+      piperVoices: testVoices,
     });
     await expect(darwinSvc.installLocalVoice('en')).rejects.toThrow(
       /only supported on Linux x64\/arm64/i,
     );
+  });
+
+  it('pins all default CURATED_PIPER_VOICES to immutable revision + SHA-256 digests and rejects binary tarball checksum mismatch before extraction', async () => {
+    const pinnedPrefix = `https://huggingface.co/rhasspy/piper-voices/resolve/${PIPER_VOICES_REVISION}/`;
+    const sha256HexRe = /^[0-9a-f]{64}$/;
+
+    for (const voice of Object.values(CURATED_PIPER_VOICES)) {
+      expect(voice.onnxUrl.startsWith(pinnedPrefix)).toBe(true);
+      expect(voice.configUrl.startsWith(pinnedPrefix)).toBe(true);
+      expect(voice.onnxSha256).toMatch(sha256HexRe);
+      expect(voice.configSha256).toMatch(sha256HexRe);
+    }
+    expect(PIPER_BINARY_SHA256.x86_64).toMatch(sha256HexRe);
+    expect(PIPER_BINARY_SHA256.aarch64).toMatch(sha256HexRe);
+
+    const { configStore, cacheDir } = setupTestEnv();
+    const mockOnnxBytes = new Uint8Array([1, 2, 3, 4]);
+    const mockConfigBytes = new TextEncoder().encode('{}');
+    const badTarBytes = new Uint8Array([0x1f, 0x8b, 0x08, 0x00]);
+    const mockOnnxSha = crypto.createHash('sha256').update(mockOnnxBytes).digest('hex');
+    const mockConfigSha = crypto.createHash('sha256').update(mockConfigBytes).digest('hex');
+
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('.onnx.json')) return new Response(mockConfigBytes, { status: 200 });
+      if (url.endsWith('.onnx')) return new Response(mockOnnxBytes, { status: 200 });
+      if (url.endsWith('.tar.gz')) return new Response(badTarBytes, { status: 200 });
+      return new Response('Not Found', { status: 404 });
+    };
+
+    const { spawnImpl, calls } = createFakeSpawn(() => ({ code: 0 }));
+
+    // Use real default piperBinarySha256 (mismatching badTarBytes) so tarball verification rejects before tar runs
+    const service = createVoiceService({
+      configStore,
+      cacheDir,
+      fetchImpl,
+      spawnImpl,
+      whichImpl: () => null,
+      platform: 'linux',
+      arch: 'x64',
+      piperVoices: {
+        en: { ...CURATED_PIPER_VOICES.en, onnxSha256: mockOnnxSha, configSha256: mockConfigSha },
+      },
+    });
+
+    await expect(service.installLocalVoice('en')).rejects.toThrow(/integrity check failed/i);
+    expect(calls).toHaveLength(0);
+    expect(fs.existsSync(path.join(cacheDir, 'bin', 'piper', 'piper'))).toBe(false);
+    expect(fs.readdirSync(path.join(cacheDir, 'bin'))).toEqual([]);
+
+    // Default curated voice digests also reject mismatched model payloads immediately
+    const defaultService = createVoiceService({
+      configStore,
+      cacheDir,
+      fetchImpl,
+      spawnImpl,
+      whichImpl: () => null,
+      platform: 'linux',
+      arch: 'x64',
+    });
+    await expect(defaultService.installLocalVoice('fr')).rejects.toThrow(/integrity check failed/i);
+    expect(fs.existsSync(path.join(cacheDir, 'models', `${CURATED_PIPER_VOICES.fr.id}.onnx`))).toBe(false);
   });
 
   it('tracks hasCachedLocalFiles accurately, skips PATH probing when skipBinaryProbe is true, and uninstallLocalVoices removes only cacheDir models/bin', async () => {
@@ -932,5 +1028,44 @@ describe('voice-providers service', () => {
     ).rejects.toThrow(/integrity check failed/i);
     expect(fs.existsSync(badDest)).toBe(false);
     expect(fs.readdirSync(path.join(dir, 'downloads'))).toEqual(['good.bin']);
+  });
+
+  it('kills hanging child processes and rejects after spawnTimeoutMs', async () => {
+    const { configStore, cacheDir } = setupTestEnv();
+    const modelsDir = path.join(cacheDir, 'models');
+    fs.mkdirSync(modelsDir, { recursive: true });
+    fs.writeFileSync(path.join(modelsDir, `${CURATED_PIPER_VOICES.en.id}.onnx`), 'onnx');
+    fs.writeFileSync(path.join(modelsDir, `${CURATED_PIPER_VOICES.en.id}.onnx.json`), '{}');
+
+    const killCalls: Array<string | number | undefined> = [];
+    const hangingSpawn = (() => {
+      const child = new EventEmitter() as EventEmitter & {
+        stdin: PassThrough;
+        stdout: PassThrough;
+        stderr: PassThrough;
+        kill: (signal?: NodeJS.Signals | number) => boolean;
+      };
+      child.stdin = new PassThrough();
+      child.stdout = new PassThrough();
+      child.stderr = new PassThrough();
+      child.kill = (signal?: NodeJS.Signals | number) => {
+        killCalls.push(signal);
+        return true;
+      };
+      return child;
+    }) as unknown as SpawnImpl;
+
+    const service = createVoiceService({
+      configStore,
+      cacheDir,
+      spawnImpl: hangingSpawn,
+      whichImpl: (cmd) => (cmd === 'piper' ? '/usr/local/bin/piper' : null),
+      spawnTimeoutMs: 25,
+    });
+
+    await expect(
+      service.synthesizeSpeech({ text: 'Hang forever', locale: 'en' }),
+    ).rejects.toThrow(/timed out after 25ms/i);
+    expect(killCalls).toEqual(['SIGKILL']);
   });
 });

@@ -676,6 +676,13 @@ export function createVoiceController(options: VoiceControllerOptions = {}): Voi
 
     async narrateAndMaybeAdvance(text, locale, navOptions) {
       if (disposed) return;
+      if (snapshot.muted) {
+        if (snapshot.autoPlayActive) {
+          updateSnapshot({ autoPlayActive: false });
+        }
+        return;
+      }
+
       const hasNext = navOptions?.hasNext ?? false;
       const completed = await controller.speak(
         text,
@@ -684,6 +691,13 @@ export function createVoiceController(options: VoiceControllerOptions = {}): Voi
       );
 
       if (disposed) return;
+
+      if (snapshot.muted) {
+        if (snapshot.autoPlayActive) {
+          updateSnapshot({ autoPlayActive: false });
+        }
+        return;
+      }
 
       if (!completed || !snapshot.autoPlayActive) {
         return;
@@ -699,11 +713,33 @@ export function createVoiceController(options: VoiceControllerOptions = {}): Voi
         return;
       }
 
-      await options.onAdvance?.();
+      if (snapshot.muted) {
+        updateSnapshot({ autoPlayActive: false });
+        return;
+      }
+
+      try {
+        await options.onAdvance?.();
+      } catch (err) {
+        if (!disposed) {
+          updateSnapshot({
+            state: 'error',
+            autoPlayActive: false,
+            currentText: null,
+            error: formatVoiceError(err),
+          });
+        }
+      }
     },
 
     startAutoPlay() {
       if (disposed) return;
+      if (snapshot.muted) {
+        if (snapshot.autoPlayActive) {
+          updateSnapshot({ autoPlayActive: false });
+        }
+        return;
+      }
       if (!snapshot.autoPlayActive || snapshot.state === 'error') {
         updateSnapshot({
           autoPlayActive: true,
@@ -820,7 +856,13 @@ export function createVoiceController(options: VoiceControllerOptions = {}): Voi
 
         updateSnapshot({ state: 'idle', currentText: null });
         if (options.onTranscript) {
-          void options.onTranscript(transcript);
+          void Promise.resolve()
+            .then(() => options.onTranscript?.(transcript))
+            .catch((err) => {
+              if (!disposed && opId === activeOpId) {
+                updateSnapshot({ state: 'error', currentText: null, error: formatVoiceError(err) });
+              }
+            });
         }
         return transcript;
       } catch (err) {
@@ -873,8 +915,11 @@ export function createVoiceController(options: VoiceControllerOptions = {}): Voi
         });
         return;
       }
-      if (snapshot.muted !== muted) {
-        updateSnapshot({ muted });
+      if (snapshot.muted !== muted || (muted && snapshot.autoPlayActive)) {
+        updateSnapshot({
+          muted,
+          ...(muted && snapshot.autoPlayActive ? { autoPlayActive: false } : {}),
+        });
       }
     },
 

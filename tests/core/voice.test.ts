@@ -610,4 +610,78 @@ describe('createVoiceController state machine', () => {
     stt.current!.resolve('still listening');
     expect(await pttPromise).toBe('still listening');
   });
+
+  it('catches async onTranscript and onAdvance rejections and prevents muted Auto-Play from getting stuck', async () => {
+    const tts = createControllableTts();
+    const stt = createControllableStt();
+    const fakeClock = createFakeClock();
+
+    // 1. Async onTranscript rejection when awaitAgentOnTranscript is falsy
+    const fireAndForgetController = createVoiceController({
+      tts: tts.provider,
+      stt: stt.provider,
+      awaitAgentOnTranscript: false,
+      onTranscript: async () => {
+        throw new Error('Failed to post transcript');
+      },
+    });
+
+    const pttPromise = fireAndForgetController.startPushToTalk('en');
+    stt.current!.resolve('Send this question');
+    expect(await pttPromise).toBe('Send this question');
+
+    // Wait for microtask rejection handler to run
+    await vi.waitFor(() => {
+      expect(fireAndForgetController.getSnapshot()).toMatchObject({
+        state: 'error',
+        currentText: null,
+        error: 'Failed to post transcript',
+      });
+    });
+
+    // 2. Async onAdvance rejection inside narrateAndMaybeAdvance
+    const advanceErrorController = createVoiceController({
+      tts: tts.provider,
+      clock: fakeClock.clock,
+      autoPlayBeatMs: 100,
+      onAdvance: async () => {
+        throw new Error('Advance IPC failed');
+      },
+    });
+
+    advanceErrorController.startAutoPlay();
+    const navPromise = advanceErrorController.narrateAndMaybeAdvance('Step one', 'en', {
+      hasNext: true,
+    });
+    tts.requests[0]!.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    fakeClock.flushAll();
+    await navPromise;
+
+    expect(advanceErrorController.getSnapshot()).toMatchObject({
+      state: 'error',
+      autoPlayActive: false,
+      currentText: null,
+      error: 'Advance IPC failed',
+    });
+
+    // 3. Muted Auto-Play cannot activate or get stuck true
+    const onAdvanceSpy = vi.fn();
+    const mutedController = createVoiceController({
+      tts: tts.provider,
+      initialMuted: true,
+      onAdvance: onAdvanceSpy,
+    });
+
+    mutedController.startAutoPlay();
+    expect(mutedController.getSnapshot().autoPlayActive).toBe(false);
+    expect(mutedController.toggleAutoPlay()).toBe(false);
+    expect(mutedController.getSnapshot().autoPlayActive).toBe(false);
+
+    await mutedController.narrateAndMaybeAdvance('Should remain silent', 'en', { hasNext: true });
+    expect(mutedController.getSnapshot().autoPlayActive).toBe(false);
+    expect(onAdvanceSpy).not.toHaveBeenCalled();
+    expect(tts.requests).toHaveLength(1);
+  });
 });
