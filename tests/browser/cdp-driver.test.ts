@@ -941,4 +941,126 @@ describe('createCdpBrowserDriver', () => {
       textContains: '{"cookie":"","local":null,"session":null}',
     });
   });
+
+  it('executes a batch action quickly with telegraph only on the final sub-action and captures network', async () => {
+    const telegraphedDriver = createCdpBrowserDriver(adaptPlaywrightCdp(cdp), {
+      resolveUrl: (u) => (u.startsWith('/') ? `${server.baseUrl}${u}` : u),
+      actionTimeoutMs: 5000,
+      telegraphMs: 250,
+    });
+
+    await telegraphedDriver.goto('/');
+
+    await page.evaluate(() => {
+      const email = document.getElementById('email-input')!;
+      const submit = document.getElementById('submit-btn')!;
+      const win = window as unknown as {
+        __batchObserved?: { emailSpotlightLabelCount?: number; submitSpotlightText?: string | null };
+      };
+      win.__batchObserved = {};
+      email.addEventListener('input', () => {
+        const badge = document.querySelector('[data-glassbox-spotlight-label="true"]');
+        win.__batchObserved!.emailSpotlightLabelCount = badge ? 1 : 0;
+      });
+      submit.addEventListener('click', () => {
+        const badge = document.querySelector('[data-glassbox-spotlight-label="true"]');
+        win.__batchObserved!.submitSpotlightText = badge?.textContent ?? null;
+      });
+    });
+
+    await telegraphedDriver.beginStepCapture();
+    const start = Date.now();
+    await telegraphedDriver.performAction(
+      {
+        type: 'batch',
+        actions: [
+          {
+            type: 'fill',
+            locator: { by: 'label', label: 'Email Address' },
+            value: 'batch@glassbox.dev',
+          },
+          {
+            type: 'fill',
+            locator: { by: 'testId', testId: 'name-input' },
+            value: 'Batch User',
+          },
+          {
+            type: 'select',
+            locator: { by: 'label', label: 'Account Role' },
+            value: 'admin',
+          },
+          {
+            type: 'click',
+            locator: { by: 'role', role: 'button', name: 'Submit Order' },
+          },
+        ],
+      },
+      { spotlightLabel: 'Submit batch order' },
+    );
+    const elapsed = Date.now() - start;
+
+    await telegraphedDriver.performAction({
+      type: 'assert',
+      locator: { by: 'testId', testId: 'order-result' },
+      state: 'visible',
+      textContains: 'Order #42 created for batch@glassbox.dev',
+    });
+    const bundle = await telegraphedDriver.endStepCapture();
+
+    const observed = await page.evaluate(
+      () =>
+        (
+          window as unknown as {
+            __batchObserved?: { emailSpotlightLabelCount?: number; submitSpotlightText?: string | null };
+          }
+        ).__batchObserved,
+    );
+
+    // Final action held the ~250ms telegraph with spotlightLabel; intermediate 3 actions skipped telegraph.
+    expect(elapsed).toBeGreaterThanOrEqual(220);
+    expect(elapsed).toBeLessThan(700);
+    expect(observed?.emailSpotlightLabelCount).toBe(0);
+    expect(observed?.submitSpotlightText).toBe('Submit batch order');
+
+    const orderReq = bundle.network.find((n) => n.url.includes('/api/orders'));
+    expect(orderReq).toBeDefined();
+    expect(orderReq?.status).toBe(201);
+    expect(JSON.parse(orderReq?.requestBody ?? '{}')).toEqual({
+      email: 'batch@glassbox.dev',
+      name: 'Batch User',
+      role: 'admin',
+    });
+  });
+
+  it('reports the failing sub-action index and type when a batch sub-action fails in Chromium', async () => {
+    const fastBatchDriver = createCdpBrowserDriver(adaptPlaywrightCdp(cdp), {
+      resolveUrl: (u) => (u.startsWith('/') ? `${server.baseUrl}${u}` : u),
+      actionTimeoutMs: 200,
+      telegraphMs: 0,
+    });
+
+    await fastBatchDriver.goto('/');
+
+    await expect(
+      fastBatchDriver.performAction({
+        type: 'batch',
+        actions: [
+          {
+            type: 'fill',
+            locator: { by: 'label', label: 'Email Address' },
+            value: 'ok@glassbox.dev',
+          },
+          {
+            type: 'fill',
+            locator: { by: 'testId', testId: 'non-existent-field' },
+            value: 'nope',
+          },
+          {
+            type: 'click',
+            locator: { by: 'role', role: 'button', name: 'Submit Order' },
+          },
+        ],
+      }),
+    ).rejects.toThrow(/^Batch action 2\/3 \(fill\) failed:/);
+  });
 });

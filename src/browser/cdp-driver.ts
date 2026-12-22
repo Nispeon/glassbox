@@ -796,9 +796,10 @@ export function createCdpBrowserDriver(
 
   async function performAction(
     action: StepAction,
-    actionOpts?: { spotlightLabel?: string },
+    actionOpts?: { spotlightLabel?: string; skipTelegraph?: boolean },
   ): Promise<void> {
     const label = actionOpts?.spotlightLabel;
+    const effectiveTelegraphMs = actionOpts?.skipTelegraph ? 0 : telegraphMs;
 
     switch (action.type) {
       case 'goto': {
@@ -810,8 +811,8 @@ export function createCdpBrowserDriver(
         const objectId = await waitForVisibleElement(action.locator, actionTimeoutMs);
         try {
           await highlightObjectId(objectId, label);
-          if (telegraphMs > 0) {
-            await sleep(telegraphMs);
+          if (effectiveTelegraphMs > 0) {
+            await sleep(effectiveTelegraphMs);
           }
           const center = await callOnElement<{ x: number; y: number }>(
             objectId,
@@ -850,8 +851,8 @@ export function createCdpBrowserDriver(
         const objectId = await waitForVisibleElement(action.locator, actionTimeoutMs);
         try {
           await highlightObjectId(objectId, label);
-          if (telegraphMs > 0) {
-            await sleep(telegraphMs);
+          if (effectiveTelegraphMs > 0) {
+            await sleep(effectiveTelegraphMs);
           }
           await callOnElement(
             objectId,
@@ -886,8 +887,8 @@ export function createCdpBrowserDriver(
         const objectId = await waitForVisibleElement(action.locator, actionTimeoutMs);
         try {
           await highlightObjectId(objectId, label);
-          if (telegraphMs > 0) {
-            await sleep(telegraphMs);
+          if (effectiveTelegraphMs > 0) {
+            await sleep(effectiveTelegraphMs);
           }
           const selected = await callOnElement<{ ok: boolean; error?: string }>(
             objectId,
@@ -1045,6 +1046,25 @@ export function createCdpBrowserDriver(
           await highlightObjectId(objectId, action.label ?? label);
         } finally {
           await releaseObject(objectId);
+        }
+        return;
+      }
+
+      case 'batch': {
+        if (action.actions.length === 0) {
+          throw new Error('Batch action must contain at least one sub-action');
+        }
+        for (let i = 0; i < action.actions.length; i++) {
+          const subAction = action.actions[i]!;
+          const isLast = i === action.actions.length - 1;
+          try {
+            await performAction(subAction, isLast ? actionOpts : { skipTelegraph: true });
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            throw new Error(
+              `Batch action ${i + 1}/${action.actions.length} (${subAction.type}) failed: ${msg}`,
+            );
+          }
         }
         return;
       }

@@ -76,11 +76,14 @@ export const en: TranslationCatalog = {
       waitVerb: 'Wait',
       assertVerb: 'Assert',
       highlightVerb: 'Highlight',
+      batchVerb: 'Batch',
       placeholderPrefix: 'placeholder',
       pressOn: (key, target) => `${key} on ${target}`,
       waitFor: (target) => `for ${target}`,
       assertDetail: (state, target, textContains) =>
         `${state} ${target}${textContains ? ` containing "${textContains}"` : ''}`,
+      batchDetail: (count, types) =>
+        `${count} ${count === 1 ? 'action' : 'actions'} (${types.join(' → ')})`,
     },
   },
   flowDiagram: {

@@ -88,10 +88,12 @@ export interface TranslationCatalog {
       waitVerb: string;
       assertVerb: string;
       highlightVerb: string;
+      batchVerb: string;
       placeholderPrefix: string;
       pressOn: (key: string, target: string) => string;
       waitFor: (target: string) => string;
       assertDetail: (state: string, target: string, textContains?: string) => string;
+      batchDetail: (count: number, types: string[]) => string;
     };
   };
   flowDiagram: {

@@ -131,6 +131,8 @@ const GLASSBOX_MCP_INSTRUCTIONS = [
   '',
   'Standard live walkthrough workflow:',
   '1. Inspect the branch diff and identify the local app URL (baseUrl) plus 3-8 meaningful user-facing steps.',
+  '   - Skip unrelated login/setup: if auth or onboarding is NOT part of the PR diff, pre-authenticate beforehand with `browser_navigate` / `browser_fill` / `browser_click` (Glassbox keeps session cookies in its persistent Chromium profile) and start Step 1 directly on the feature under review.',
+  '   - Batch multi-field forms: when form entry IS part of the flow, use `action: { type: "batch", actions: [...] }` to fill all inputs and submit in 1 single step instead of spending one step per field.',
   '2. Call `walkthrough_create` with concise steps (1-2 sentence `headline` shown by default; deeper `explanation` collapsed until unfurled), resilient semantic locators (`role`, `label`, `placeholder`, `testId`, `text`), real `codePointers`, and an animated flow `diagram` across `browser|api|service|db|external` layers with per-step `activePath`.',
   '3. Optionally call `code_walkthrough_create` (with `sessionId` or standalone when no live app is running) to present a narrative side-by-side code diff tour:',
   '   - Order stops in logical narrative order (not alphabetical file dumps).',
@@ -188,9 +190,10 @@ export function createGlassboxMcpServer(deps: GlassboxMcpServerDeps): McpServer 
                 focusLine,
                 '',
                 '1. Inspect the git diff to map out the user-facing UI flow and backend endpoints/services/DB changes.',
-                '2. If a local app is running, build 3-8 crisp steps with 1-2 sentence headlines, collapsed deeper explanations, semantic locators, step `highlights` (or `action: { type: "highlight" }`) pointing directly at the UI elements the user should inspect, real codePointers, and a step-synced animated flow diagram, then call `walkthrough_create`.',
-                '3. Call `code_walkthrough_create` (paired with the live session or standalone for backend/library PRs) with logical narrative stops, `key-change`/`context` tags, `observations`, and `repoPath` + `baseRef`/`headRef` so Glassbox renders the truthful local side-by-side git diff.',
-                '4. Stay connected via `walkthrough_await_user` and `walkthrough_reply` (using `walkthrough_edit_plan`, `walkthrough_clear_error`, `code_walkthrough_edit`, `diagram_update`, and `browser_*` tools including `browser_highlight` / `browser_clear_highlight` when asked) until the walkthrough ends or pauses.',
+                '2. If auth/login or onboarding is NOT part of the PR diff, pre-authenticate beforehand using `browser_navigate` + `browser_fill` + `browser_click` (persistent Chromium cookies carry over) and start Step 1 directly on the feature under review.',
+                '3. If a local app is running, build 3-8 crisp steps with 1-2 sentence headlines, collapsed deeper explanations, semantic locators, `action: { type: "batch", actions: [...] }` for multi-field form entry + submit in 1 step, step `highlights` (or `action: { type: "highlight" }`) pointing directly at the UI elements the user should inspect, real codePointers, and a step-synced animated flow diagram, then call `walkthrough_create`.',
+                '4. Call `code_walkthrough_create` (paired with the live session or standalone for backend/library PRs) with logical narrative stops, `key-change`/`context` tags, `observations`, and `repoPath` + `baseRef`/`headRef` so Glassbox renders the truthful local side-by-side git diff.',
+                '5. Stay connected via `walkthrough_await_user` and `walkthrough_reply` (using `walkthrough_edit_plan`, `walkthrough_clear_error`, `code_walkthrough_edit`, `diagram_update`, and `browser_*` tools including `browser_highlight` / `browser_clear_highlight` when asked) until the walkthrough ends or pauses.',
               ]
                 .filter((line) => line !== undefined)
                 .join('\n'),
@@ -264,7 +267,8 @@ export function createGlassboxMcpServer(deps: GlassboxMcpServerDeps): McpServer 
   server.registerTool(
     'walkthrough_create',
     {
-      description: 'Create and open a new interactive Glassbox walkthrough session for a PR plan.',
+      description:
+        'Create and open a new interactive Glassbox walkthrough session for a PR plan. Skip unrelated login/setup steps: if auth or onboarding is NOT part of the PR diff, pre-authenticate beforehand with `browser_navigate` / `browser_fill` / `browser_click` (Glassbox keeps session cookies in its persistent Chromium profile) and start Step 1 directly on the feature under review. For multi-field forms that ARE part of the flow, use `action: { type: "batch", actions: [...] }` to fill all inputs and submit in 1 single step (fast intermediate sub-actions, spotlight/telegraph on the final action, single network capture & snapshot) instead of wasting one step per field.',
       inputSchema: WalkthroughPlanSchema.shape,
     },
     async (plan) => {
@@ -282,7 +286,8 @@ export function createGlassboxMcpServer(deps: GlassboxMcpServerDeps): McpServer 
   server.registerTool(
     'walkthrough_edit_plan',
     {
-      description: 'Add, update, remove, or reorder steps, or update plan metadata/diagram.',
+      description:
+        'Add, update, remove, or reorder steps, or update plan metadata/diagram. Use `action: { type: "batch", actions: [...] }` when adding or updating multi-field form steps so inputs + submit execute in 1 cohesive step, and omit unrelated login/setup steps when already pre-authenticated via `browser_*`.',
       inputSchema: {
         sessionId: z.string().min(1).optional(),
         ops: z.array(PlanEditOpSchema).min(1),

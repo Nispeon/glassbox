@@ -1075,4 +1075,33 @@ describe('Glassbox Renderer App', () => {
     await user.click(within(secondDialog).getByRole('button', { name: /^finish$/i }));
     expect(screen.queryByRole('dialog', { name: /glassbox guided tour/i })).not.toBeInTheDocument();
   });
+
+  it('displays a crisp action pill summary for batch steps', async () => {
+    const plan = makePlan();
+    plan.steps.push({
+      id: 'step-3',
+      title: 'Fill billing details',
+      headline: 'Fills name, email, and submits.',
+      action: {
+        type: 'batch',
+        actions: [
+          { type: 'fill', locator: { by: 'label', label: 'Name' }, value: 'Ada' },
+          { type: 'fill', locator: { by: 'label', label: 'Email' }, value: 'ada@example.com' },
+          { type: 'click', locator: { by: 'role', role: 'button', name: 'Submit' } },
+        ],
+      },
+    });
+    const session = makeSession({
+      plan,
+      steps: plan.steps.map((spec) => ({ spec, status: 'pending' })),
+      currentStepIndex: 2,
+    });
+    const { api } = createFakeApi(session);
+
+    render(<App api={api} />);
+
+    const pill = await screen.findByTestId('step-action-pill');
+    expect(pill).toHaveTextContent(/batch/i);
+    expect(pill).toHaveTextContent('3 actions (fill → fill → click)');
+  });
 });

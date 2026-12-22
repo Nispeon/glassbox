@@ -822,6 +822,13 @@ describe('mcp-server end-to-end over InMemoryTransport + localhost HTTP bridge',
     const { tools } = await client.listTools();
     const replyTool = tools.find((t) => t.name === 'walkthrough_reply');
     expect(replyTool?.description).toMatch(/Markdown/i);
+    const createTool = tools.find((t) => t.name === 'walkthrough_create');
+    expect(createTool?.description).toContain('batch');
+    expect(createTool?.description).toMatch(/pre-authenticate/i);
+    const editTool = tools.find((t) => t.name === 'walkthrough_edit_plan');
+    expect(editTool?.description).toContain('batch');
+    expect(instructions).toContain('batch');
+    expect(instructions).toMatch(/pre-authenticate/i);
 
     const { prompts } = await client.listPrompts();
     expect(prompts.map((p) => p.name)).toContain('pr-walkthrough');
@@ -990,5 +997,79 @@ describe('mcp-server end-to-end over InMemoryTransport + localhost HTTP bridge',
       rmSync(fakeRunDir, { recursive: true, force: true });
       rmSync(fakeX11Dir, { recursive: true, force: true });
     }
+  });
+
+  it('creates and executes a walkthrough step with a batch action over MCP and HTTP bridge', async () => {
+    const { client, fakeBrowser, engine } = await setupHarness();
+
+    const createRes = await client.callTool({
+      name: 'walkthrough_create',
+      arguments: {
+        title: 'Batch Checkout Form',
+        baseUrl: 'http://localhost:3000',
+        steps: [
+          {
+            id: 'step-batch',
+            title: 'Fill checkout and submit',
+            headline: 'Fills email + role and submits order in 1 step.',
+            spotlightLabel: 'Submit order',
+            action: {
+              type: 'batch',
+              actions: [
+                { type: 'fill', locator: { by: 'label', label: 'Email' }, value: 'mcp@example.com' },
+                { type: 'select', locator: { by: 'label', label: 'Role' }, value: 'admin' },
+                { type: 'click', locator: { by: 'role', role: 'button', name: 'Submit' } },
+              ],
+            },
+          },
+        ],
+      },
+    });
+
+    const created = parseToolJson<{
+      sessionId: string;
+      stateSummary: { stepCount: number };
+    }>(createRes as { content: Array<{ type: string; text?: string }> });
+
+    expect(created.stateSummary.stepCount).toBe(1);
+
+    const runRes = await client.callTool({
+      name: 'walkthrough_run_next_step',
+      arguments: { sessionId: created.sessionId },
+    });
+
+    const ran = parseToolJson<{
+      stateSummary: { currentStepIndex: number; steps: Array<{ status: string }> };
+    }>(runRes as { content: Array<{ type: string; text?: string }> });
+
+    expect(ran.stateSummary.currentStepIndex).toBe(0);
+    expect(ran.stateSummary.steps[0]?.status).toBe('paused');
+    expect(engine.getState(created.sessionId).steps[0]?.spec.action.type).toBe('batch');
+
+    expect(fakeBrowser.calls).toEqual(
+      expect.arrayContaining([
+        {
+          method: 'performAction',
+          args: [
+            { type: 'fill', locator: { by: 'label', label: 'Email' }, value: 'mcp@example.com' },
+            { skipTelegraph: true },
+          ],
+        },
+        {
+          method: 'performAction',
+          args: [
+            { type: 'select', locator: { by: 'label', label: 'Role' }, value: 'admin' },
+            { skipTelegraph: true },
+          ],
+        },
+        {
+          method: 'performAction',
+          args: [
+            { type: 'click', locator: { by: 'role', role: 'button', name: 'Submit' } },
+            { spotlightLabel: 'Submit order' },
+          ],
+        },
+      ]),
+    );
   });
 });
