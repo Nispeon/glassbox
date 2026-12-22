@@ -5,12 +5,14 @@ import {
   type BrowserNavAction,
 } from '../core/navigation-gestures.js';
 import type { ChatMessage, WalkthroughSessionState } from '../core/types.js';
+import type { LaunchedPrSession } from '../launcher/index.js';
 import { ChatPanel } from './components/ChatPanel.js';
 import { CodeWalkthroughView } from './components/CodeWalkthroughView.js';
 import { getGuidedTourSteps } from './components/demo-tour-steps.js';
 import { GlassboxLogo } from './components/GlassboxLogo.js';
 import { GuidedTourOverlay } from './components/GuidedTourOverlay.js';
 import { LinkPreviewModal } from './components/LinkPreviewModal.js';
+import { PrLauncherModal } from './components/PrLauncherModal.js';
 import { StepInspector } from './components/StepInspector.js';
 import { TransportBar } from './components/TransportBar.js';
 import { I18nProvider, isSupportedLocale, useI18n } from './i18n/context.js';
@@ -65,6 +67,10 @@ function AppInner({
   const [leftRatio, setLeftRatio] = useState(65);
   const [chatHeight, setChatHeight] = useState(250);
   const [diagramModalOpen, setDiagramModalOpen] = useState(false);
+  const [prLauncherOpen, setPrLauncherOpen] = useState(false);
+  const [activeLaunch, setActiveLaunch] = useState<LaunchedPrSession | null>(null);
+  const [cleaningWorktree, setCleaningWorktree] = useState(false);
+  const [worktreeError, setWorktreeError] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<'live' | 'code'>('live');
   const [codeDrawerOpen, setCodeDrawerOpen] = useState(false);
   const [internalTourOpen, setInternalTourOpen] = useState(false);
@@ -248,14 +254,27 @@ function AppInner({
     if (!resolvedApi) return;
 
     let mounted = true;
+    const refreshActiveLaunch = () => {
+      void resolvedApi
+        .getActivePrLaunch?.()
+        .then((launch) => {
+          if (!mounted) return;
+          setActiveLaunch(launch);
+        })
+        .catch(() => undefined);
+    };
+
     void resolvedApi.getActiveSession().then((initial) => {
       if (!mounted) return;
       applyIncomingSession(initial);
     });
 
+    refreshActiveLaunch();
+
     const unsubscribe = resolvedApi.onSessionUpdate((nextState) => {
       if (!mounted) return;
       applyIncomingSession(nextState);
+      refreshActiveLaunch();
     });
 
     return () => {
@@ -358,6 +377,7 @@ function AppInner({
     session.viewingSnapshotIndex === null &&
     !diagramModalOpen &&
     !linkPreview &&
+    !prLauncherOpen &&
     (!isTourOpen || tourNeedsLiveBrowser);
 
   const tourPreviewStep = useMemo(() => {
@@ -401,7 +421,8 @@ function AppInner({
         viewMode === 'live' &&
         session.viewingSnapshotIndex === null &&
         !diagramModalOpen &&
-        !linkPreview;
+        !linkPreview &&
+        !prLauncherOpen;
 
       if (isTourAgentChat) {
         setTourChatActionTriggered(true);
@@ -435,6 +456,7 @@ function AppInner({
       viewMode,
       diagramModalOpen,
       linkPreview,
+      prLauncherOpen,
       pushBrowserBounds,
     ],
   );
@@ -639,6 +661,13 @@ function AppInner({
           >
             {agentBadgeLabel}
           </span>
+          <button
+            type="button"
+            className="gb-btn gb-btn--sm gb-btn--primary"
+            onClick={() => setPrLauncherOpen(true)}
+          >
+            {t.topBar.openPrButton}
+          </button>
           {viewMode === 'live' ? (
             <button
               type="button"
@@ -656,13 +685,90 @@ function AppInner({
             disabled={!session || session.agentState === 'ended'}
             onClick={() => {
               if (!resolvedApi || !session) return;
-              void resolvedApi.endSession(session.sessionId).then((next) => setSession(next));
+              void resolvedApi
+                .endSession(session.sessionId)
+                .then((next) => {
+                  if (!mountedRef.current) return;
+                  setSession(next);
+                  return resolvedApi.getActivePrLaunch?.().then((launch) => {
+                    if (!mountedRef.current) return;
+                    setActiveLaunch(launch);
+                  });
+                })
+                .catch(() => undefined);
             }}
           >
             {t.topBar.endWalkthroughButton}
           </button>
         </div>
       </header>
+
+      {activeLaunch && activeLaunch.status !== 'cleaned' ? (
+        <div className="gb-worktree-strip" data-testid="worktree-status-strip" role="status">
+          <div className="gb-worktree-strip-info">
+            <span className="gb-pr-number">
+              {t.worktreeStrip.prBadge(activeLaunch.pr.number)}
+            </span>
+            <span className="gb-worktree-repo">{activeLaunch.repo}</span>
+            <code className="gb-worktree-path" title={activeLaunch.worktreePath}>
+              {activeLaunch.worktreePath}
+            </code>
+            <span
+              className={`gb-pr-badge ${
+                activeLaunch.devServerRunning ? 'gb-pr-badge--running' : ''
+              }`}
+            >
+              {activeLaunch.devServerRunning
+                ? t.worktreeStrip.devServerRunning
+                : t.worktreeStrip.devServerStopped}
+            </span>
+          </div>
+          <div className="gb-worktree-strip-actions">
+            {worktreeError ? (
+              <span className="gb-worktree-strip-error" role="alert">
+                {worktreeError}
+              </span>
+            ) : null}
+            <button
+              type="button"
+              className="gb-btn gb-btn--sm gb-btn--danger"
+              disabled={cleaningWorktree}
+              onClick={() => {
+                if (!resolvedApi?.cleanupPrWorktree) return;
+                setCleaningWorktree(true);
+                setWorktreeError(null);
+                void resolvedApi
+                  .cleanupPrWorktree(activeLaunch.launchId)
+                  .then(() => resolvedApi.getActivePrLaunch?.() ?? null)
+                  .then((launch) => {
+                    if (!mountedRef.current) return;
+                    setActiveLaunch(launch);
+                  })
+                  .catch((err) => {
+                    if (!mountedRef.current) return;
+                    const message =
+                      err instanceof Error ? err.message : t.worktreeStrip.cleanupFailedError;
+                    setWorktreeError(message);
+                    console.error('Failed to clean up PR worktree:', err);
+                    return resolvedApi
+                      .getActivePrLaunch?.()
+                      .then((launch) => {
+                        if (!mountedRef.current) return;
+                        setActiveLaunch(launch);
+                      })
+                      .catch(() => undefined);
+                  })
+                  .finally(() => {
+                    if (!mountedRef.current) return;
+                    setCleaningWorktree(false);
+                  });
+              }}
+            >
+              {cleaningWorktree ? t.worktreeStrip.cleaningButton : t.worktreeStrip.cleanupButton}
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {viewMode === 'code' && session ? (
         <CodeWalkthroughView
@@ -776,7 +882,13 @@ function AppInner({
               <div
                 className="gb-live-viewport-host"
                 style={{
-                  display: session !== null && session.viewingSnapshotIndex === null ? 'flex' : 'none',
+                  display:
+                    session !== null &&
+                    viewMode === 'live' &&
+                    session.viewingSnapshotIndex === null &&
+                    !prLauncherOpen
+                      ? 'flex'
+                      : 'none',
                 }}
               >
                 {liveViewport}
@@ -794,6 +906,15 @@ function AppInner({
                 <p>
                   {t.emptyState.description}
                 </p>
+                <div className="gb-empty-actions">
+                  <button
+                    type="button"
+                    className="gb-btn gb-btn--primary"
+                    onClick={() => setPrLauncherOpen(true)}
+                  >
+                    {t.topBar.openPrButton}
+                  </button>
+                </div>
                 <code className="gb-empty-code">
                   glassbox-mcp → walkthrough_create(title, baseUrl, steps, diagram)
                 </code>
@@ -943,13 +1064,27 @@ function AppInner({
       </div>
       ) : null}
 
+      <PrLauncherModal
+        open={prLauncherOpen}
+        api={resolvedApi}
+        onClose={() => setPrLauncherOpen(false)}
+        onLaunched={(launched) => {
+          setWorktreeError(null);
+          setActiveLaunch(launched);
+          if (launched.appUrl) {
+            setUrlInput(launched.appUrl);
+          }
+        }}
+      />
+
       <GuidedTourOverlay
         open={
           isTourOpen &&
           session !== null &&
           session.agentState !== 'ended' &&
           !diagramModalOpen &&
-          !linkPreview
+          !linkPreview &&
+          !prLauncherOpen
         }
         steps={tourSteps}
         stepIndex={activeTourStepIndex}

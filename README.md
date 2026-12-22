@@ -45,6 +45,7 @@ Explore detailed, screenshot-backed feature guides in [`docs/`](./docs/README.md
 
 - [Live Browser Walkthrough](./docs/live-walkthrough.md) — embedded Chromium playback, spotlights, Snapshot Review, and custom local hosts
 - [Code Walkthrough (Side-by-Side PR Review)](./docs/code-walkthrough.md) — full-window narrative multi-file diffs, tags, Observations, diff coverage, and Markdown/HTML export
+- [Remote PR Launcher (GitHub `gh` + Isolated Worktrees)](./docs/remote-pr-launcher.md) — browse open GitHub PRs via `gh`, launch dev servers & agents in isolated git worktrees, and clean up in 1 click
 - [Animated Flow Diagrams & Backend CDP Inspection](./docs/diagrams-and-backend.md) — 5-layer animated flow graphs and zero-setup HTTP/WS capture
 - [Harness-Agnostic MCP & Live Agent Chat](./docs/mcp-and-chat.md) — connecting Claude Code, OpenCode, Antigravity, Codex, and live off-script control
 

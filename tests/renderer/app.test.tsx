@@ -171,6 +171,16 @@ function createFakeApi(
     resetBrowserSession: vi.fn(async () => undefined),
     navigateBrowser: vi.fn(async () => undefined),
     setBrowserBounds: vi.fn(async () => undefined),
+    listProjects: vi.fn(async () => []),
+    upsertProject: vi.fn(async () => []),
+    removeProject: vi.fn(async () => []),
+    readRepoConfig: vi.fn(async () => null),
+    listPullRequests: vi.fn(async () => []),
+    launchPullRequest: vi.fn(async () => {
+      throw new Error('launchPullRequest not stubbed');
+    }),
+    getActivePrLaunch: vi.fn(async () => null),
+    cleanupPrWorktree: vi.fn(async () => null),
     getBrowserNavigationState: vi.fn(async () => initialNavState),
     onBrowserNavigationUpdate: vi.fn((cb) => {
       navListener = cb;

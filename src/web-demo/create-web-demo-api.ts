@@ -375,6 +375,38 @@ export function createWebDemoApi(opts: WebDemoApiOptions): WebDemoApi {
       // No-op in web demo; the iframe lives inside the React viewport container.
     },
 
+    async listProjects() {
+      return [];
+    },
+
+    async upsertProject() {
+      return [];
+    },
+
+    async removeProject() {
+      return [];
+    },
+
+    async readRepoConfig() {
+      return null;
+    },
+
+    async listPullRequests() {
+      return [];
+    },
+
+    async launchPullRequest() {
+      throw new Error('Remote PR Launcher is not available in the browser demo.');
+    },
+
+    async getActivePrLaunch() {
+      return null;
+    },
+
+    async cleanupPrWorktree() {
+      return null;
+    },
+
     async fetchLinkPreview(rawUrl: string): Promise<LinkPreviewData> {
       const parsed = new URL(rawUrl.trim());
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
