@@ -1,5 +1,10 @@
 import type { BrowserNavigationState } from '../core/navigation-gestures.js';
-import type { ChatMessage, WalkthroughSessionState } from '../core/types.js';
+import type {
+  ChatMessage,
+  CodeFileLinesRequest,
+  CodeFileLinesResult,
+  WalkthroughSessionState,
+} from '../core/types.js';
 import type { LinkPreviewData } from '../main/link-preview.js';
 
 export type { LinkPreviewData };
@@ -39,6 +44,7 @@ export interface GlassboxApi {
     sessionId: string,
     format: CodeWalkthroughExportFormat,
   ): Promise<CodeWalkthroughExportResult>;
+  readCodeFileLines?(req: CodeFileLinesRequest): Promise<CodeFileLinesResult>;
   postUserMessage(sessionId: string, text: string): Promise<ChatMessage>;
   sendStepErrorToAgent(sessionId: string, stepIndex: number): Promise<ChatMessage>;
   clearStepError(sessionId: string, stepIndex?: number): Promise<WalkthroughSessionState>;

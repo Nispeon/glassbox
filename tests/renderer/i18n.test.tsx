@@ -223,6 +223,15 @@ function createFakeApi(initialSession: WalkthroughSessionState): GlassboxApi {
       content: '',
       mimeType: 'text/markdown',
     })),
+    readCodeFileLines: vi.fn(async (req) => ({
+      lines: Array.from(
+        { length: req.endLine - req.startLine + 1 },
+        (_, idx) => `// line ${req.startLine + idx}`,
+      ),
+      startLine: req.startLine,
+      endLine: req.endLine,
+      totalLines: 50,
+    })),
     postUserMessage: vi.fn(async (_sid, text) => ({
       id: 'msg-new',
       sender: 'user' as const,
@@ -326,6 +335,12 @@ describe('Glassbox i18n language switcher (EN / FR / ES)', () => {
     expect(screen.getByRole('button', { name: fr.codeWalkthrough.sideBySideButton })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: fr.codeWalkthrough.unifiedButton })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: fr.diffCard.askAboutHunkButton })).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: new RegExp(fr.diffCard.expandLinesButton(9)) }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: new RegExp(fr.diffCard.expandDownButton(20)) }),
+    ).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: fr.diffCard.selectNewLineAriaLabel(11) }));
     expect(
@@ -341,6 +356,12 @@ describe('Glassbox i18n language switcher (EN / FR / ES)', () => {
     expect(screen.getByRole('button', { name: es.codeWalkthrough.sideBySideButton })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: es.codeWalkthrough.unifiedButton })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: es.diffCard.askAboutHunkButton })).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: new RegExp(es.diffCard.expandLinesButton(9)) }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: new RegExp(es.diffCard.expandDownButton(20)) }),
+    ).toBeInTheDocument();
     expect(
       screen.getByRole('button', { name: es.diffCard.askAboutRangeButton('L11') }),
     ).toBeInTheDocument();

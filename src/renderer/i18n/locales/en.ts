@@ -224,6 +224,16 @@ export const en: TranslationCatalog = {
     askAboutRangeButton: (rangeLabel) => `Ask agent about ${rangeLabel}`,
     clearSelectionAriaLabel: 'Clear line selection',
     clearButton: 'Clear',
+    expandLinesButton: (count) => (count === 1 ? 'Expand 1 line' : `Expand ${count} lines`),
+    expandUpButton: (count) => `Expand up ${count}`,
+    expandDownButton: (count) => `Expand down ${count}`,
+    expandAllButton: (count) =>
+      count === 1 ? 'Expand all (1 line)' : `Expand all (${count} lines)`,
+    collapseContextButton: 'Collapse context',
+    collapseContextTitle: 'Reset expanded context lines',
+    expandingContextLabel: 'Loading context…',
+    expandErrorFallback: 'Unable to load additional context lines.',
+    dismissExpandErrorAriaLabel: 'Dismiss context expansion error',
   },
   tour: {
     dialogAriaLabel: 'Glassbox guided tour',

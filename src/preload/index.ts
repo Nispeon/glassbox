@@ -1,6 +1,10 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { BrowserNavigationState } from '../core/navigation-gestures.js';
-import type { ChatMessage, WalkthroughSessionState } from '../core/types.js';
+import type {
+  ChatMessage,
+  CodeFileLinesRequest,
+  WalkthroughSessionState,
+} from '../core/types.js';
 import type {
   BrowserViewportBounds,
   CodeWalkthroughExportFormat,
@@ -41,6 +45,9 @@ const api: GlassboxApi = {
 
   exportCodeWalkthrough: (sessionId: string, format: CodeWalkthroughExportFormat) =>
     ipcRenderer.invoke('glassbox:export-code-walkthrough', sessionId, format),
+
+  readCodeFileLines: (req: CodeFileLinesRequest) =>
+    ipcRenderer.invoke('glassbox:code:read-file-lines', req),
 
   postUserMessage: (sessionId: string, text: string): Promise<ChatMessage> =>
     ipcRenderer.invoke('glassbox:post-user-message', sessionId, text),

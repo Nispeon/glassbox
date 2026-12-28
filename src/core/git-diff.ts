@@ -14,6 +14,7 @@ import type {
 export interface ResolvedCodeWalkthroughDiff {
   stops: ResolvedCodeStop[];
   uncoveredFiles: ParsedDiffFile[];
+  fileHunks?: Record<string, ParsedDiffHunk[]>;
   coverage: CodeWalkthroughCoverage;
 }
 
@@ -575,9 +576,15 @@ export function resolveCodeWalkthroughDiff(
     }
   }
 
+  const fileHunks: Record<string, ParsedDiffHunk[]> = {};
+  for (const parsedFile of parsedFiles) {
+    fileHunks[parsedFile.file] = structuredClone(parsedFile.hunks);
+  }
+
   return {
     stops,
     uncoveredFiles,
+    fileHunks,
     coverage: {
       coveredFiles: touchedFiles.size,
       totalFiles: parsedFiles.length,

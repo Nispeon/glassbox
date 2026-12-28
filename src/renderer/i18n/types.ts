@@ -212,6 +212,15 @@ export interface TranslationCatalog {
     askAboutRangeButton: (rangeLabel: string) => string;
     clearSelectionAriaLabel: string;
     clearButton: string;
+    expandLinesButton: (count: number) => string;
+    expandUpButton: (count: number) => string;
+    expandDownButton: (count: number) => string;
+    expandAllButton: (count: number) => string;
+    collapseContextButton: string;
+    collapseContextTitle: string;
+    expandingContextLabel: string;
+    expandErrorFallback: string;
+    dismissExpandErrorAriaLabel: string;
   };
   tour: {
     dialogAriaLabel: string;
