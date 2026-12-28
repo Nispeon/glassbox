@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { buildDiagramLayout } from '../../core/diagram.js';
 import type { CodeWalkthroughTag, WalkthroughSessionState } from '../../core/types.js';
 import { useI18n } from '../i18n/context.js';
@@ -31,11 +31,81 @@ export interface CodeWalkthroughViewProps {
   onLinkClick?: (url: string, label: string) => void;
 }
 
+const DRAWER_WIDTH_STORAGE_KEY = 'glassbox:cw-drawer-width';
+const DRAWER_DIAGRAM_HEIGHT_STORAGE_KEY = 'glassbox:cw-drawer-diagram-height';
+const DEFAULT_DRAWER_WIDTH = 380;
+const MIN_DRAWER_WIDTH = 280;
+const MAX_DRAWER_WIDTH_CAP = 760;
+const DEFAULT_DIAGRAM_HEIGHT = 220;
+const MIN_DIAGRAM_HEIGHT = 120;
+const RESIZE_STEP_PX = 20;
+
 const TAG_CLASSES: Record<CodeWalkthroughTag, string | null> = {
   'key-change': 'gb-cw-tag--key-change',
   context: 'gb-cw-tag--context',
   normal: null,
 };
+
+function getMaxDrawerWidth(): number {
+  const viewportWidth =
+    typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1280;
+  return Math.max(
+    MIN_DRAWER_WIDTH,
+    Math.min(MAX_DRAWER_WIDTH_CAP, Math.round(viewportWidth * 0.6)),
+  );
+}
+
+function clampDrawerWidth(width: number): number {
+  return Math.max(MIN_DRAWER_WIDTH, Math.min(getMaxDrawerWidth(), Math.round(width)));
+}
+
+function getMaxDiagramHeight(drawerHeight?: number): number {
+  const containerHeight =
+    drawerHeight && drawerHeight > 0
+      ? drawerHeight
+      : typeof window !== 'undefined' && window.innerHeight > 0
+        ? window.innerHeight
+        : 800;
+  return Math.max(MIN_DIAGRAM_HEIGHT, Math.round(containerHeight * 0.65));
+}
+
+function clampDiagramHeight(height: number, drawerHeight?: number): number {
+  return Math.max(
+    MIN_DIAGRAM_HEIGHT,
+    Math.min(getMaxDiagramHeight(drawerHeight), Math.round(height)),
+  );
+}
+
+function loadStoredDimension(
+  key: string,
+  fallback: number,
+  clamp: (value: number) => number,
+): number {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const raw = window.localStorage.getItem(key);
+      if (raw !== null) {
+        const parsed = Number(raw);
+        if (Number.isFinite(parsed) && parsed > 0) {
+          return clamp(parsed);
+        }
+      }
+    }
+  } catch {
+    // Ignore restricted storage errors.
+  }
+  return clamp(fallback);
+}
+
+function saveStoredDimension(key: string, value: number): void {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(key, String(Math.round(value)));
+    }
+  } catch {
+    // Ignore storage quota or private-mode errors.
+  }
+}
 
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -73,7 +143,45 @@ export function CodeWalkthroughView({
   const [themePref, setThemePref] = useState<DiffSyntaxThemePreference>(() =>
     loadDiffSyntaxThemePreference(),
   );
+  const [drawerWidth, setDrawerWidth] = useState<number>(() =>
+    loadStoredDimension(DRAWER_WIDTH_STORAGE_KEY, DEFAULT_DRAWER_WIDTH, clampDrawerWidth),
+  );
+  const [diagramHeight, setDiagramHeight] = useState<number>(() =>
+    loadStoredDimension(DRAWER_DIAGRAM_HEIGHT_STORAGE_KEY, DEFAULT_DIAGRAM_HEIGHT, (v) =>
+      clampDiagramHeight(v),
+    ),
+  );
+  const [draggingDrawerWidth, setDraggingDrawerWidth] = useState(false);
+  const [draggingDiagramSplit, setDraggingDiagramSplit] = useState(false);
+  const [measuredDrawerHeight, setMeasuredDrawerHeight] = useState<number | undefined>(undefined);
+  const [, setViewportSize] = useState(() => ({
+    width: typeof window !== 'undefined' ? window.innerWidth : 1280,
+    height: typeof window !== 'undefined' ? window.innerHeight : 800,
+  }));
   const prefillSeqRef = useRef(0);
+  const drawerRef = useRef<HTMLElement | null>(null);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      dragCleanupRef.current?.();
+    };
+  }, []);
+
+  const updateDrawerWidth = (nextWidth: number) => {
+    const clamped = clampDrawerWidth(nextWidth);
+    setDrawerWidth(clamped);
+    saveStoredDimension(DRAWER_WIDTH_STORAGE_KEY, clamped);
+  };
+
+  const updateDiagramHeight = (nextHeight: number) => {
+    const clamped = clampDiagramHeight(
+      nextHeight,
+      drawerRef.current?.clientHeight ?? measuredDrawerHeight,
+    );
+    setDiagramHeight(clamped);
+    saveStoredDimension(DRAWER_DIAGRAM_HEIGHT_STORAGE_KEY, clamped);
+  };
 
   const syntaxPalette = useMemo(
     () => resolvePalette(themePref.presetId, themePref.overrides[themePref.presetId]),
@@ -129,12 +237,50 @@ export function CodeWalkthroughView({
     () => (effectiveDiagram ? buildDiagramLayout(effectiveDiagram, activeStop?.activePath) : null),
     [effectiveDiagram, activeStop?.activePath],
   );
+  const hasDiagram = Boolean(diagramLayout);
+  const hasWalkthrough = Boolean(cw);
+
+  useLayoutEffect(() => {
+    const syncDrawerHeight = () => {
+      const nextHeight = drawerRef.current?.clientHeight;
+      setMeasuredDrawerHeight((prev) => (prev === nextHeight ? prev : nextHeight));
+    };
+
+    syncDrawerHeight();
+
+    if (!rightDrawerOpen || !drawerRef.current || typeof ResizeObserver === 'undefined') {
+      return;
+    }
+
+    const observer = new ResizeObserver(() => {
+      syncDrawerHeight();
+    });
+    observer.observe(drawerRef.current);
+    return () => observer.disconnect();
+  }, [rightDrawerOpen, hasDiagram, hasWalkthrough]);
+
+  useEffect(() => {
+    const handleWindowResize = () => {
+      setViewportSize({
+        width: window.innerWidth,
+        height: window.innerHeight,
+      });
+      const nextHeight = drawerRef.current?.clientHeight;
+      setMeasuredDrawerHeight((prev) => (prev === nextHeight ? prev : nextHeight));
+    };
+
+    window.addEventListener('resize', handleWindowResize);
+    return () => window.removeEventListener('resize', handleWindowResize);
+  }, []);
 
   const keyHandlerRef = useRef<(event: KeyboardEvent) => void>(() => undefined);
   keyHandlerRef.current = (event: KeyboardEvent) => {
     if (!cw || diagramModalOpen || tourOpen) return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     if (isEditableTarget(event.target)) return;
+    if (event.target instanceof HTMLElement && event.target.getAttribute('role') === 'separator') {
+      return;
+    }
 
     if (event.key === 'j' || event.key === 'ArrowRight') {
       if (!viewingUncovered && selectedIndex < stops.length - 1) {
@@ -223,6 +369,15 @@ export function CodeWalkthroughView({
   const stageHasDiffCards = viewingUncovered
     ? cw.uncoveredFiles.length > 0
     : Boolean(activeStop && activeStop.hunks.length > 0);
+  const hasGitDiffSource = cw.stops.some((stop) =>
+    stop.hunks.some((hunk) => hunk.source === 'git-diff'),
+  );
+  const isInlineOnlyMode = !cw.plan.repoPath && !hasGitDiffSource && cw.uncoveredFiles.length === 0;
+  const maxDrawerWidth = getMaxDrawerWidth();
+  const effectiveDrawerWidth = clampDrawerWidth(drawerWidth);
+  const activeDrawerHeight = measuredDrawerHeight ?? drawerRef.current?.clientHeight;
+  const maxDiagramHeight = getMaxDiagramHeight(activeDrawerHeight);
+  const effectiveDiagramHeight = clampDiagramHeight(diagramHeight, activeDrawerHeight);
 
   return (
     <div className="gb-cw-shell" style={syntaxCssVars}>
@@ -260,7 +415,36 @@ export function CodeWalkthroughView({
               <div className="gb-cw-coverage">
                 {t.codeWalkthrough.diffCoverage(cw.coverage.coveredFiles, cw.coverage.totalFiles)}
               </div>
+              {isInlineOnlyMode ? (
+                <div
+                  className="gb-cw-coverage-unverified"
+                  data-testid="inline-coverage-warning"
+                  role="note"
+                >
+                  <span className="gb-cw-coverage-unverified-icon" aria-hidden="true">
+                    i
+                  </span>
+                  <span>{t.codeWalkthrough.unverifiedInlineCoverage}</span>
+                </div>
+              ) : null}
             </div>
+
+            {cw.uncoveredFiles.length > 0 ? (
+              <div className="gb-cw-uncovered-top">
+                <button
+                  type="button"
+                  className={`gb-cw-uncovered-btn ${
+                    viewingUncovered ? 'gb-cw-uncovered-btn--active' : ''
+                  }`}
+                  onClick={() => setViewingUncovered(true)}
+                >
+                  <span>{t.codeWalkthrough.otherMechanicalChanges}</span>
+                  <span className="gb-count-badge gb-cw-uncovered-badge">
+                    {cw.uncoveredFiles.length}
+                  </span>
+                </button>
+              </div>
+            ) : null}
           </div>
 
           <div className="gb-cw-stop-list" role="list">
@@ -310,21 +494,6 @@ export function CodeWalkthroughView({
               );
             })}
           </div>
-
-          {cw.uncoveredFiles.length > 0 ? (
-            <div className="gb-cw-rail-footer">
-              <button
-                type="button"
-                className={`gb-cw-uncovered-btn ${
-                  viewingUncovered ? 'gb-cw-uncovered-btn--active' : ''
-                }`}
-                onClick={() => setViewingUncovered(true)}
-              >
-                <span>{t.codeWalkthrough.otherMechanicalChanges}</span>
-                <span className="gb-count-badge">{cw.uncoveredFiles.length}</span>
-              </button>
-            </div>
-          ) : null}
         </aside>
       ) : (
         <div className="gb-cw-rail-collapsed" data-tour="code-stops-rail">
@@ -527,7 +696,57 @@ export function CodeWalkthroughView({
       </main>
 
       {rightDrawerOpen ? (
-        <aside className="gb-cw-drawer" aria-label={t.codeWalkthrough.drawerAriaLabel}>
+        <aside
+          ref={drawerRef}
+          className="gb-cw-drawer"
+          style={{ width: `${effectiveDrawerWidth}px` }}
+          aria-label={t.codeWalkthrough.drawerAriaLabel}
+        >
+          <div
+            role="separator"
+            tabIndex={0}
+            aria-orientation="vertical"
+            aria-label={t.codeWalkthrough.resizeDrawerAriaLabel}
+            aria-valuemin={MIN_DRAWER_WIDTH}
+            aria-valuemax={maxDrawerWidth}
+            aria-valuenow={effectiveDrawerWidth}
+            title={t.codeWalkthrough.resizeDrawerTitle}
+            className={`gb-divider gb-cw-drawer-resizer ${
+              draggingDrawerWidth ? 'gb-divider--dragging' : ''
+            }`}
+            onMouseDown={(e) => {
+              e.preventDefault();
+              dragCleanupRef.current?.();
+              const startX = e.clientX;
+              const startWidth = effectiveDrawerWidth;
+              setDraggingDrawerWidth(true);
+              const onMove = (moveEvent: MouseEvent) => {
+                const deltaX = startX - moveEvent.clientX;
+                updateDrawerWidth(startWidth + deltaX);
+              };
+              const onUp = () => {
+                setDraggingDrawerWidth(false);
+                window.removeEventListener('mousemove', onMove);
+                window.removeEventListener('mouseup', onUp);
+                dragCleanupRef.current = null;
+              };
+              dragCleanupRef.current = onUp;
+              window.addEventListener('mousemove', onMove);
+              window.addEventListener('mouseup', onUp);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowLeft') {
+                e.preventDefault();
+                e.stopPropagation();
+                updateDrawerWidth(effectiveDrawerWidth + RESIZE_STEP_PX);
+              } else if (e.key === 'ArrowRight') {
+                e.preventDefault();
+                e.stopPropagation();
+                updateDrawerWidth(effectiveDrawerWidth - RESIZE_STEP_PX);
+              }
+            }}
+          />
+
           <div className="gb-cw-drawer-header">
             <span>{t.codeWalkthrough.drawerHeader}</span>
             <button
@@ -541,13 +760,62 @@ export function CodeWalkthroughView({
           </div>
 
           {diagramLayout ? (
-            <div className="gb-cw-drawer-diagram">
-              <FlowDiagram
-                layout={diagramLayout}
-                modalOpen={diagramModalOpen}
-                onModalOpenChange={onDiagramModalOpenChange}
+            <>
+              <div
+                className="gb-cw-drawer-diagram"
+                style={{ height: `${effectiveDiagramHeight}px` }}
+              >
+                <FlowDiagram
+                  layout={diagramLayout}
+                  modalOpen={diagramModalOpen}
+                  onModalOpenChange={onDiagramModalOpenChange}
+                />
+              </div>
+              <div
+                role="separator"
+                tabIndex={0}
+                aria-orientation="horizontal"
+                aria-label={t.codeWalkthrough.resizeDrawerChatAriaLabel}
+                aria-valuemin={MIN_DIAGRAM_HEIGHT}
+                aria-valuemax={maxDiagramHeight}
+                aria-valuenow={effectiveDiagramHeight}
+                title={t.codeWalkthrough.resizeDrawerChatTitle}
+                className={`gb-divider-horizontal ${
+                  draggingDiagramSplit ? 'gb-divider-horizontal--dragging' : ''
+                }`}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  dragCleanupRef.current?.();
+                  const startY = e.clientY;
+                  const startHeight = effectiveDiagramHeight;
+                  setDraggingDiagramSplit(true);
+                  const onMove = (moveEvent: MouseEvent) => {
+                    const deltaY = moveEvent.clientY - startY;
+                    updateDiagramHeight(startHeight + deltaY);
+                  };
+                  const onUp = () => {
+                    setDraggingDiagramSplit(false);
+                    window.removeEventListener('mousemove', onMove);
+                    window.removeEventListener('mouseup', onUp);
+                    dragCleanupRef.current = null;
+                  };
+                  dragCleanupRef.current = onUp;
+                  window.addEventListener('mousemove', onMove);
+                  window.addEventListener('mouseup', onUp);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    updateDiagramHeight(effectiveDiagramHeight + RESIZE_STEP_PX);
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    updateDiagramHeight(effectiveDiagramHeight - RESIZE_STEP_PX);
+                  }
+                }}
               />
-            </div>
+            </>
           ) : null}
 
           <div className="gb-cw-drawer-chat">

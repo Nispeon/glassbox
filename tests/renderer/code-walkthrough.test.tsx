@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   CodeWalkthroughState,
   WalkthroughPlan,
@@ -303,7 +303,59 @@ function getDiffCodeLine(expectedText: string): HTMLElement {
   );
 }
 
+function createMemoryStorage(): Storage {
+  const store = new Map<string, string>();
+  return {
+    get length() {
+      return store.size;
+    },
+    clear: () => store.clear(),
+    getItem: (key: string) => store.get(key) ?? null,
+    key: (index: number) => Array.from(store.keys())[index] ?? null,
+    removeItem: (key: string) => {
+      store.delete(key);
+    },
+    setItem: (key: string, value: string) => {
+      store.set(key, String(value));
+    },
+  };
+}
+
 describe('Code Walkthrough full-window UI', () => {
+  const originalLocalStorageDesc = Object.getOwnPropertyDescriptor(window, 'localStorage');
+  const originalInnerWidthDesc = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+  const originalInnerHeightDesc = Object.getOwnPropertyDescriptor(window, 'innerHeight');
+  const originalClientHeightDesc = Object.getOwnPropertyDescriptor(
+    HTMLElement.prototype,
+    'clientHeight',
+  );
+
+  beforeEach(() => {
+    Object.defineProperty(window, 'localStorage', {
+      configurable: true,
+      writable: true,
+      value: createMemoryStorage(),
+    });
+  });
+
+  afterEach(() => {
+    if (originalLocalStorageDesc) {
+      Object.defineProperty(window, 'localStorage', originalLocalStorageDesc);
+    } else {
+      Reflect.deleteProperty(window, 'localStorage');
+    }
+    if (originalInnerWidthDesc) {
+      Object.defineProperty(window, 'innerWidth', originalInnerWidthDesc);
+    }
+    if (originalInnerHeightDesc) {
+      Object.defineProperty(window, 'innerHeight', originalInnerHeightDesc);
+    }
+    if (originalClientHeightDesc) {
+      Object.defineProperty(HTMLElement.prototype, 'clientHeight', originalClientHeightDesc);
+    } else {
+      Reflect.deleteProperty(HTMLElement.prototype, 'clientHeight');
+    }
+  });
   it('auto-switches to Code Walkthrough for standalone sessions and keeps native browser hidden', async () => {
     const { api } = createStatefulFakeApi(makeStandaloneCodeSession());
     render(<App api={api} />);
@@ -322,9 +374,19 @@ describe('Code Walkthrough full-window UI', () => {
     // Coverage meter & reviewed progress
     expect(screen.getByText(/2\/3 files covered/i)).toBeInTheDocument();
     expect(screen.getByText(/0\/2 reviewed/i)).toBeInTheDocument();
+    expect(screen.queryByTestId('inline-coverage-warning')).not.toBeInTheDocument();
     const rail = screen.getByTestId('code-stops-rail');
     expect(within(rail).getByText('Key change')).toBeInTheDocument();
     expect(within(rail).getByText('Context')).toBeInTheDocument();
+
+    // "Other / Mechanical Changes" button must appear above the stop list in DOM order
+    const uncoveredBtn = within(rail).getByRole('button', {
+      name: /other \/ mechanical changes/i,
+    });
+    const stopList = within(rail).getByRole('list');
+    expect(
+      Boolean(uncoveredBtn.compareDocumentPosition(stopList) & Node.DOCUMENT_POSITION_FOLLOWING),
+    ).toBe(true);
 
     // Observations & hunk note
     expect(
@@ -578,5 +640,293 @@ describe('Code Walkthrough full-window UI', () => {
     await user.click(screen.getByRole('button', { name: /jump to live step/i }));
     expect(api.selectSnapshot).toHaveBeenCalledWith('paired-sess-1', 1);
     expect(await screen.findByText(/viewing step 2 snapshot/i)).toBeInTheDocument();
+  });
+
+  it('shows unverified inline coverage notice when created without repoPath or git-diff hunks', async () => {
+    const inlineSession = makeStandaloneCodeSession();
+    inlineSession.codeWalkthrough = makeCodeWalkthroughState({
+      uncoveredFiles: [],
+      coverage: { coveredFiles: 1, totalFiles: 1 },
+      stops: [
+        {
+          id: 'stop-inline-1',
+          title: 'Inline-only change',
+          tag: 'key-change',
+          summary: 'Provided via inlineDiff only.',
+          hunks: [
+            {
+              file: 'src/inline.ts',
+              status: 'modified',
+              source: 'inline',
+              hunks: [
+                {
+                  header: '@@ -1,1 +1,2 @@',
+                  oldStart: 1,
+                  oldLines: 1,
+                  newStart: 1,
+                  newLines: 2,
+                  lines: [
+                    { type: 'context', content: 'const a = 1;', oldLine: 1, newLine: 1 },
+                    { type: 'add', content: 'const b = 2;', newLine: 2 },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+
+    const { api } = createStatefulFakeApi(inlineSession);
+    render(<App api={api} />);
+
+    await screen.findByRole('heading', { name: 'Inline-only change' });
+    const notice = screen.getByTestId('inline-coverage-warning');
+    expect(notice).toBeInTheDocument();
+    expect(notice).toHaveTextContent(/inline diff mode/i);
+    expect(notice).toHaveTextContent(/unverified/i);
+  });
+
+  it('does not show inline-only coverage notice when uncoveredFiles are present without repoPath or git-diff hunks', async () => {
+    const session = makeStandaloneCodeSession();
+    session.codeWalkthrough = makeCodeWalkthroughState({
+      stops: [
+        {
+          id: 'stop-inline-with-uncovered',
+          title: 'Inline stop with uncovered files',
+          tag: 'key-change',
+          summary: 'Hunks lack git-diff source, but uncoveredFiles are present.',
+          hunks: [
+            {
+              file: 'src/inline.ts',
+              status: 'modified',
+              source: 'inline',
+              hunks: [
+                {
+                  header: '@@ -1,1 +1,2 @@',
+                  oldStart: 1,
+                  oldLines: 1,
+                  newStart: 1,
+                  newLines: 2,
+                  lines: [
+                    { type: 'context', content: 'const a = 1;', oldLine: 1, newLine: 1 },
+                    { type: 'add', content: 'const b = 2;', newLine: 2 },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+
+    const { api } = createStatefulFakeApi(session);
+    render(<App api={api} />);
+
+    await screen.findByRole('heading', { name: 'Inline stop with uncovered files' });
+    expect(screen.queryByTestId('inline-coverage-warning')).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /other \/ mechanical changes/i }),
+    ).toBeInTheDocument();
+  });
+
+  it('clamps oversized stored drawer dimensions immediately and shrinks without a dead zone on inward keys', async () => {
+    const user = userEvent.setup();
+    Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      writable: true,
+      value: 1000,
+    });
+    Object.defineProperty(window, 'innerHeight', {
+      configurable: true,
+      writable: true,
+      value: 600,
+    });
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.classList.contains('gb-cw-drawer') ? 400 : 0;
+      },
+    });
+    window.localStorage.setItem('glassbox:cw-drawer-width', '2000');
+    window.localStorage.setItem('glassbox:cw-drawer-diagram-height', '2000');
+
+    const { api } = createStatefulFakeApi(makeStandaloneCodeSession());
+    render(<App api={api} />);
+
+    await screen.findByRole('heading', { name: 'Reject missing or guest tokens' });
+    await user.click(screen.getByRole('button', { name: /highlight in diagram/i }));
+
+    const drawer = await screen.findByRole('complementary', { name: /diagram and agent chat/i });
+    const diagramBox = drawer.querySelector('.gb-cw-drawer-diagram') as HTMLElement;
+    const widthSeparator = within(drawer).getByRole('separator', {
+      name: /resize diagram and chat drawer/i,
+    });
+    const splitSeparator = within(drawer).getByRole('separator', {
+      name: /resize diagram and chat split/i,
+    });
+
+    // Clamped immediately on mount: width max = round(1000 * 0.6) = 600, height max = round(400 * 0.65) = 260
+    expect(widthSeparator).toHaveAttribute('aria-valuemax', '600');
+    expect(widthSeparator).toHaveAttribute('aria-valuenow', '600');
+    expect(Number(widthSeparator.getAttribute('aria-valuenow'))).toBeLessThanOrEqual(
+      Number(widthSeparator.getAttribute('aria-valuemax')),
+    );
+    expect(drawer.style.width).toBe('600px');
+
+    expect(splitSeparator).toHaveAttribute('aria-valuemax', '260');
+    expect(splitSeparator).toHaveAttribute('aria-valuenow', '260');
+    expect(Number(splitSeparator.getAttribute('aria-valuenow'))).toBeLessThanOrEqual(
+      Number(splitSeparator.getAttribute('aria-valuemax')),
+    );
+    expect(diagramBox.style.height).toBe('260px');
+
+    // Inward keys shrink immediately without any dead zone
+    fireEvent.keyDown(widthSeparator, { key: 'ArrowRight' });
+    expect(widthSeparator).toHaveAttribute('aria-valuenow', '580');
+    expect(drawer.style.width).toBe('580px');
+
+    fireEvent.keyDown(splitSeparator, { key: 'ArrowUp' });
+    expect(splitSeparator).toHaveAttribute('aria-valuenow', '240');
+    expect(diagramBox.style.height).toBe('240px');
+  });
+
+  it('re-clamps drawer aria-valuenow and aria-valuemax when window shrinks and dispatches resize', async () => {
+    const user = userEvent.setup();
+    Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      writable: true,
+      value: 1200,
+    });
+    Object.defineProperty(window, 'innerHeight', {
+      configurable: true,
+      writable: true,
+      value: 800,
+    });
+    window.localStorage.setItem('glassbox:cw-drawer-width', '600');
+    window.localStorage.setItem('glassbox:cw-drawer-diagram-height', '400');
+
+    const { api } = createStatefulFakeApi(makeStandaloneCodeSession());
+    render(<App api={api} />);
+
+    await screen.findByRole('heading', { name: 'Reject missing or guest tokens' });
+    await user.click(screen.getByRole('button', { name: /highlight in diagram/i }));
+
+    const drawer = await screen.findByRole('complementary', { name: /diagram and agent chat/i });
+    const diagramBox = drawer.querySelector('.gb-cw-drawer-diagram') as HTMLElement;
+    const widthSeparator = within(drawer).getByRole('separator', {
+      name: /resize diagram and chat drawer/i,
+    });
+    const splitSeparator = within(drawer).getByRole('separator', {
+      name: /resize diagram and chat split/i,
+    });
+
+    expect(widthSeparator).toHaveAttribute('aria-valuemax', '720');
+    expect(widthSeparator).toHaveAttribute('aria-valuenow', '600');
+    expect(splitSeparator).toHaveAttribute('aria-valuemax', '520');
+    expect(splitSeparator).toHaveAttribute('aria-valuenow', '400');
+
+    // Shrink viewport and fire resize
+    Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      writable: true,
+      value: 600,
+    });
+    Object.defineProperty(window, 'innerHeight', {
+      configurable: true,
+      writable: true,
+      value: 400,
+    });
+    fireEvent(window, new Event('resize'));
+
+    expect(widthSeparator).toHaveAttribute('aria-valuemax', '360');
+    expect(widthSeparator).toHaveAttribute('aria-valuenow', '360');
+    expect(Number(widthSeparator.getAttribute('aria-valuenow'))).toBeLessThanOrEqual(
+      Number(widthSeparator.getAttribute('aria-valuemax')),
+    );
+    expect(drawer.style.width).toBe('360px');
+
+    expect(splitSeparator).toHaveAttribute('aria-valuemax', '260');
+    expect(splitSeparator).toHaveAttribute('aria-valuenow', '260');
+    expect(Number(splitSeparator.getAttribute('aria-valuenow'))).toBeLessThanOrEqual(
+      Number(splitSeparator.getAttribute('aria-valuemax')),
+    );
+    expect(diagramBox.style.height).toBe('260px');
+
+    // Pressing inward keys after resize also shrinks immediately from the new clamped bounds
+    fireEvent.keyDown(widthSeparator, { key: 'ArrowRight' });
+    expect(widthSeparator).toHaveAttribute('aria-valuenow', '340');
+    expect(drawer.style.width).toBe('340px');
+
+    fireEvent.keyDown(splitSeparator, { key: 'ArrowUp' });
+    expect(splitSeparator).toHaveAttribute('aria-valuenow', '240');
+    expect(diagramBox.style.height).toBe('240px');
+  });
+
+  it('supports resizing the right drawer width and diagram/chat vertical split via drag and keyboard, persisting to localStorage', async () => {
+    const user = userEvent.setup();
+    const { api } = createStatefulFakeApi(makeStandaloneCodeSession());
+    const { unmount } = render(<App api={api} />);
+
+    await screen.findByRole('heading', { name: 'Reject missing or guest tokens' });
+
+    // Open the right drawer
+    await user.click(screen.getByRole('button', { name: /highlight in diagram/i }));
+    const drawer = await screen.findByRole('complementary', { name: /diagram and agent chat/i });
+    const diagramBox = drawer.querySelector('.gb-cw-drawer-diagram') as HTMLElement;
+    expect(diagramBox).not.toBeNull();
+    expect(drawer.style.width).toBe('380px');
+    expect(diagramBox.style.height).toBe('220px');
+
+    const widthSeparator = within(drawer).getByRole('separator', {
+      name: /resize diagram and chat drawer/i,
+    });
+    const splitSeparator = within(drawer).getByRole('separator', {
+      name: /resize diagram and chat split/i,
+    });
+
+    // Drag width handle 100px to the left -> widens drawer from 380px to 480px
+    fireEvent.mouseDown(widthSeparator, { clientX: 600 });
+    fireEvent.mouseMove(window, { clientX: 500 });
+    fireEvent.mouseUp(window);
+    expect(drawer.style.width).toBe('480px');
+    expect(window.localStorage.getItem('glassbox:cw-drawer-width')).toBe('480');
+
+    // Keyboard ArrowRight on width separator shrinks by 20px without changing active stop
+    widthSeparator.focus();
+    fireEvent.keyDown(widthSeparator, { key: 'ArrowRight' });
+    expect(drawer.style.width).toBe('460px');
+    expect(window.localStorage.getItem('glassbox:cw-drawer-width')).toBe('460');
+    expect(api.selectCodeStop).not.toHaveBeenCalled();
+
+    // Keyboard ArrowLeft widens by 20px
+    fireEvent.keyDown(widthSeparator, { key: 'ArrowLeft' });
+    expect(drawer.style.width).toBe('480px');
+    expect(window.localStorage.getItem('glassbox:cw-drawer-width')).toBe('480');
+
+    // Drag vertical diagram/chat split down 60px -> diagram height increases from 220px to 280px
+    fireEvent.mouseDown(splitSeparator, { clientY: 300 });
+    fireEvent.mouseMove(window, { clientY: 360 });
+    fireEvent.mouseUp(window);
+    expect(diagramBox.style.height).toBe('280px');
+    expect(window.localStorage.getItem('glassbox:cw-drawer-diagram-height')).toBe('280');
+
+    // Keyboard ArrowUp decreases diagram height by 20px (gives chat more space)
+    splitSeparator.focus();
+    fireEvent.keyDown(splitSeparator, { key: 'ArrowUp' });
+    expect(diagramBox.style.height).toBe('260px');
+    expect(window.localStorage.getItem('glassbox:cw-drawer-diagram-height')).toBe('260');
+
+    // Remount restores persisted width and diagram height
+    unmount();
+    render(<App api={api} />);
+    await screen.findByRole('heading', { name: 'Reject missing or guest tokens' });
+    await user.click(screen.getByRole('button', { name: /highlight in diagram/i }));
+    const restoredDrawer = await screen.findByRole('complementary', {
+      name: /diagram and agent chat/i,
+    });
+    const restoredDiagram = restoredDrawer.querySelector('.gb-cw-drawer-diagram') as HTMLElement;
+    expect(restoredDrawer.style.width).toBe('480px');
+    expect(restoredDiagram.style.height).toBe('260px');
   });
 });

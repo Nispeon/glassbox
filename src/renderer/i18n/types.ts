@@ -172,6 +172,7 @@ export interface TranslationCatalog {
     expandRailTitle: string;
     reviewedProgress: (reviewed: number, total: number) => string;
     diffCoverage: (covered: number, total: number) => string;
+    unverifiedInlineCoverage: string;
     fileCount: (count: number) => string;
     markStopReadTitle: string;
     markStopReadAriaLabel: (stopNumber: number) => string;
@@ -191,6 +192,10 @@ export interface TranslationCatalog {
     drawerHeader: string;
     closeDrawerAriaLabel: string;
     closeDrawerButton: string;
+    resizeDrawerAriaLabel: string;
+    resizeDrawerTitle: string;
+    resizeDrawerChatAriaLabel: string;
+    resizeDrawerChatTitle: string;
     askAboutLinesPrompt: (file: string, lineRef: string, isOldSide: boolean) => string;
     askAboutHunkPrompt: (file: string, startLine?: number, endLine?: number) => string;
   };
