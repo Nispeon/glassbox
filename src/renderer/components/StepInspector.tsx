@@ -4,6 +4,7 @@ import type { ElementLocator, StepAction, WalkthroughSessionState } from '../../
 import { useI18n } from '../i18n/context.js';
 import type { TranslationCatalog } from '../i18n/types.js';
 import { FlowDiagram } from './FlowDiagram.js';
+import { ChevronRightIcon } from './Icons.js';
 import { NetworkDrawer } from './NetworkDrawer.js';
 
 function formatLocatorLabel(locator: ElementLocator, placeholderPrefix: string): string {
@@ -190,7 +191,7 @@ export function StepInspector({
             onClick={() => setDiagramOpen((prev) => !prev)}
           >
             <span>{t.stepInspector.animatedFlowDiagramToggle}</span>
-            <span aria-hidden="true">{diagramOpen ? '▾' : '▸'}</span>
+            <ChevronRightIcon size={14} open={diagramOpen} />
           </button>
 
           {diagramOpen ? (
@@ -215,7 +216,7 @@ export function StepInspector({
           onClick={() => setExplanationOpen((prev) => !prev)}
         >
           <span>{t.stepInspector.writtenExplanationToggle}</span>
-          <span aria-hidden="true">{explanationOpen ? '▾' : '▸'}</span>
+          <ChevronRightIcon size={14} open={explanationOpen} />
         </button>
 
         {explanationOpen ? (

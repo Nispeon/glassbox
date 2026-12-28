@@ -15,7 +15,7 @@ export interface ChatPanelProps {
   onLinkClick?: (url: string, label: string) => void;
 }
 
-const MIN_COMPOSER_HEIGHT_PX = 34;
+const MIN_COMPOSER_HEIGHT_PX = 32;
 const MAX_COMPOSER_HEIGHT_PX = 120;
 
 function ChatMessageBubble({

@@ -10,6 +10,7 @@ import { CodeWalkthroughView } from './components/CodeWalkthroughView.js';
 import { getGuidedTourSteps } from './components/demo-tour-steps.js';
 import { GlassboxLogo } from './components/GlassboxLogo.js';
 import { GuidedTourOverlay } from './components/GuidedTourOverlay.js';
+import { ArrowLeftIcon, ArrowRightIcon, CloseIcon, ReloadIcon } from './components/Icons.js';
 import { LinkPreviewModal } from './components/LinkPreviewModal.js';
 import { StepInspector } from './components/StepInspector.js';
 import { TransportBar } from './components/TransportBar.js';
@@ -64,6 +65,7 @@ function AppInner({
   });
   const [leftRatio, setLeftRatio] = useState(65);
   const [chatHeight, setChatHeight] = useState(250);
+  const [draggingDivider, setDraggingDivider] = useState<'vertical' | 'horizontal' | null>(null);
   const [diagramModalOpen, setDiagramModalOpen] = useState(false);
   const [viewMode, setViewMode] = useState<'live' | 'code'>('live');
   const [codeDrawerOpen, setCodeDrawerOpen] = useState(false);
@@ -538,33 +540,33 @@ function AppInner({
             >
               <button
                 type="button"
-                className="gb-btn gb-btn--sm gb-nav-btn"
+                className="gb-btn gb-btn--sm gb-btn--icon"
                 aria-label={t.topBar.backButton}
                 title={t.topBar.backTitle}
                 disabled={!resolvedApi?.browserGoBack || !navState.canGoBack}
                 onClick={() => invokeNavAction('back')}
               >
-                ←
+                <ArrowLeftIcon size={14} />
               </button>
               <button
                 type="button"
-                className="gb-btn gb-btn--sm gb-nav-btn"
+                className="gb-btn gb-btn--sm gb-btn--icon"
                 aria-label={t.topBar.forwardButton}
                 title={t.topBar.forwardTitle}
                 disabled={!resolvedApi?.browserGoForward || !navState.canGoForward}
                 onClick={() => invokeNavAction('forward')}
               >
-                →
+                <ArrowRightIcon size={14} />
               </button>
               <button
                 type="button"
-                className="gb-btn gb-btn--sm gb-nav-btn"
+                className="gb-btn gb-btn--sm gb-btn--icon"
                 aria-label={navState.isLoading ? t.topBar.stopLoadingButton : t.topBar.reloadButton}
                 title={navState.isLoading ? t.topBar.stopLoadingButton : t.topBar.reloadTitle}
                 disabled={!resolvedApi?.browserReload}
                 onClick={() => invokeNavAction('reload')}
               >
-                {navState.isLoading ? '×' : '↻'}
+                {navState.isLoading ? <CloseIcon size={14} /> : <ReloadIcon size={14} />}
               </button>
             </div>
             <input
@@ -863,9 +865,10 @@ function AppInner({
           role="separator"
           aria-orientation="vertical"
           aria-label={t.viewport.resizePanesAriaLabel}
-          className="gb-divider"
+          className={`gb-divider${draggingDivider === 'vertical' ? ' gb-divider--dragging' : ''}`}
           onMouseDown={(e) => {
             e.preventDefault();
+            setDraggingDivider('vertical');
             const startX = e.clientX;
             const startRatio = leftRatio;
             const containerWidth = window.innerWidth || 1200;
@@ -874,6 +877,7 @@ function AppInner({
               setLeftRatio(Math.max(30, Math.min(80, Math.round(startRatio + deltaPct))));
             };
             const onUp = () => {
+              setDraggingDivider(null);
               window.removeEventListener('mousemove', onMove);
               window.removeEventListener('mouseup', onUp);
             };
@@ -907,9 +911,10 @@ function AppInner({
                 role="separator"
                 aria-orientation="horizontal"
                 aria-label={t.viewport.resizeChatPanelAriaLabel}
-                className="gb-divider-horizontal"
+                className={`gb-divider-horizontal${draggingDivider === 'horizontal' ? ' gb-divider-horizontal--dragging' : ''}`}
                 onMouseDown={(e) => {
                   e.preventDefault();
+                  setDraggingDivider('horizontal');
                   const startY = e.clientY;
                   const startHeight = chatHeight;
                   const maxHeight = Math.max(280, Math.round((window.innerHeight || 900) * 0.72));
@@ -918,6 +923,7 @@ function AppInner({
                     setChatHeight(Math.max(140, Math.min(maxHeight, Math.round(startHeight + deltaY))));
                   };
                   const onUp = () => {
+                    setDraggingDivider(null);
                     window.removeEventListener('mousemove', onMove);
                     window.removeEventListener('mouseup', onUp);
                   };

@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { buildSideBySideRows } from '../../core/git-diff.js';
 import type { DiffFileStatus, DiffLine, ParsedDiffHunk, SideBySideRow } from '../../core/types.js';
 import { useI18n } from '../i18n/context.js';
+import { PlusIcon } from './Icons.js';
 import {
   detectLanguageFromFile,
   tokenizeCodeLines,
@@ -536,7 +537,7 @@ export function DiffHunkCard({
                                   onMouseEnter={() => handleDragEnter(hunkIdx, 'old', rowIdx)}
                                 >
                                   <span className="gb-diff-ln-plus" aria-hidden="true">
-                                    +
+                                    <PlusIcon size={10} strokeWidth={2.2} />
                                   </span>
                                   <span>{row.left.lineNumber}</span>
                                 </button>
@@ -583,7 +584,7 @@ export function DiffHunkCard({
                                   onMouseEnter={() => handleDragEnter(hunkIdx, 'new', rowIdx)}
                                 >
                                   <span className="gb-diff-ln-plus" aria-hidden="true">
-                                    +
+                                    <PlusIcon size={10} strokeWidth={2.2} />
                                   </span>
                                   <span>{row.right.lineNumber}</span>
                                 </button>
@@ -660,7 +661,7 @@ export function DiffHunkCard({
                                 onMouseEnter={() => handleDragEnter(hunkIdx, 'old', lineIdx)}
                               >
                                 <span className="gb-diff-ln-plus" aria-hidden="true">
-                                  +
+                                  <PlusIcon size={10} strokeWidth={2.2} />
                                 </span>
                                 <span>{line.oldLine}</span>
                               </button>
@@ -687,7 +688,7 @@ export function DiffHunkCard({
                                 onMouseEnter={() => handleDragEnter(hunkIdx, 'new', lineIdx)}
                               >
                                 <span className="gb-diff-ln-plus" aria-hidden="true">
-                                  +
+                                  <PlusIcon size={10} strokeWidth={2.2} />
                                 </span>
                                 <span>{line.newLine}</span>
                               </button>

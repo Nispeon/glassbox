@@ -6,6 +6,7 @@ import { ChatPanel } from './ChatPanel.js';
 import { DiffHunkCard, type DiffAskTarget } from './DiffHunkCard.js';
 import { DiffThemeControls } from './DiffThemeControls.js';
 import { FlowDiagram } from './FlowDiagram.js';
+import { PanelLeftCloseIcon, PanelLeftOpenIcon } from './Icons.js';
 import {
   loadDiffSyntaxThemePreference,
   paletteToCssVars,
@@ -238,12 +239,12 @@ export function CodeWalkthroughView({
               <span className="gb-section-label">{t.codeWalkthrough.walkthroughStopsHeading}</span>
               <button
                 type="button"
-                className="gb-btn gb-btn--sm"
+                className="gb-btn gb-btn--sm gb-btn--icon"
                 aria-label={t.codeWalkthrough.collapseRailAriaLabel}
                 title={t.codeWalkthrough.collapseRailTitle}
                 onClick={() => setRailCollapsed(true)}
               >
-                «
+                <PanelLeftCloseIcon size={14} />
               </button>
             </div>
 
@@ -330,12 +331,12 @@ export function CodeWalkthroughView({
         <div className="gb-cw-rail-collapsed" data-tour="code-stops-rail">
           <button
             type="button"
-            className="gb-btn gb-btn--sm"
+            className="gb-btn gb-btn--sm gb-btn--icon"
             aria-label={t.codeWalkthrough.expandRailAriaLabel}
             title={t.codeWalkthrough.expandRailTitle}
             onClick={() => setRailCollapsed(false)}
           >
-            »
+            <PanelLeftOpenIcon size={14} />
           </button>
         </div>
       )}

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { StepRuntimeState } from '../../core/types.js';
 import { useI18n } from '../i18n/context.js';
+import { ChevronRightIcon } from './Icons.js';
 
 export interface NetworkDrawerProps {
   step: StepRuntimeState;
@@ -70,7 +71,7 @@ export function NetworkDrawer({ step, forceOpen = false }: NetworkDrawerProps) {
           <span>{t.networkDrawer.title}</span>
           <span className="gb-count-badge">{totalCount}</span>
         </span>
-        <span aria-hidden="true">{open ? '▾' : '▸'}</span>
+        <ChevronRightIcon size={14} open={open} />
       </button>
 
       {open ? (

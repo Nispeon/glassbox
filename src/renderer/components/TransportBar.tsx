@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { WalkthroughSessionState } from '../../core/types.js';
 import { useI18n } from '../i18n/context.js';
+import { StepStatusIcon } from './Icons.js';
 
 export interface TransportBarProps {
   session: WalkthroughSessionState;
@@ -82,7 +83,9 @@ export function TransportBar({
               <span
                 className={`gb-step-dot gb-step-dot--${step.status}`}
                 aria-hidden="true"
-              />
+              >
+                <StepStatusIcon status={step.status} size={13} />
+              </span>
               <span>
                 {index + 1}. {step.spec.title}
               </span>

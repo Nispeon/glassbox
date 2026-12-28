@@ -6,6 +6,7 @@ import type {
   PositionedDiagramNode,
 } from '../../core/types.js';
 import { useI18n } from '../i18n/context.js';
+import { MinusIcon, PlusIcon } from './Icons.js';
 
 export interface FlowDiagramProps {
   layout: DiagramLayout;
@@ -381,20 +382,20 @@ export function FlowDiagram({ layout, modalOpen, onModalOpenChange }: FlowDiagra
       <div className="gb-diagram-controls">
         <button
           type="button"
-          className="gb-btn gb-btn--sm"
+          className="gb-btn gb-btn--sm gb-btn--icon"
           aria-label={t.flowDiagram.zoomOutAriaLabel}
           onClick={() => adjustZoom(-0.2)}
         >
-          -
+          <MinusIcon size={13} />
         </button>
         <span className="gb-count-badge">{Math.round(zoom * 100)}%</span>
         <button
           type="button"
-          className="gb-btn gb-btn--sm"
+          className="gb-btn gb-btn--sm gb-btn--icon"
           aria-label={t.flowDiagram.zoomInAriaLabel}
           onClick={() => adjustZoom(0.2)}
         >
-          +
+          <PlusIcon size={13} />
         </button>
         <button
           type="button"
