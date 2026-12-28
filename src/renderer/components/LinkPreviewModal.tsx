@@ -3,6 +3,7 @@ import { useI18n } from '../i18n/context.js';
 import type { LinkPreviewData } from '../ipc-types.js';
 import { isSafeHttpUrl } from './ChatMarkdown.js';
 import { useCopyFeedback } from './clipboard.js';
+import { CloseIcon } from './Icons.js';
 
 export interface LinkPreviewModalProps {
   url: string;
@@ -159,7 +160,7 @@ export function LinkPreviewModal({
             aria-label={t.linkPreview.closeAriaLabel}
             onClick={onClose}
           >
-            ×
+            <CloseIcon size={14} />
           </button>
         </div>
 

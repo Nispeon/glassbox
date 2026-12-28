@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { useI18n } from '../i18n/context.js';
 import { SUPPORTED_LOCALES } from '../i18n/types.js';
 import type { GuidedTourStep } from './demo-tour-steps.js';
+import { CloseIcon } from './Icons.js';
 
 export interface GuidedTourOverlayProps {
   open: boolean;
@@ -46,7 +47,7 @@ interface PopoverPosition {
 }
 
 const CUTOUT_PADDING = 8;
-const CUTOUT_RADIUS = 10;
+const CUTOUT_RADIUS = 8;
 const CUTOUT_MIN_GAP = 2;
 const VIEWPORT_EDGE_PAD = 4;
 const POPOVER_MARGIN = 12;
@@ -604,7 +605,7 @@ export function GuidedTourOverlay({
             title={t.tour.closeTitle}
             onClick={onClose}
           >
-            ×
+            <CloseIcon size={14} />
           </button>
         </div>
 
