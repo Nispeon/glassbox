@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { BrowserNavigationState } from '../core/navigation-gestures.js';
 import type { ChatMessage, WalkthroughSessionState } from '../core/types.js';
+import type { ProjectLauncherConfig, RemotePrSummary } from '../launcher/index.js';
 import type {
   BrowserViewportBounds,
   CodeWalkthroughExportFormat,
@@ -59,6 +60,28 @@ const api: GlassboxApi = {
 
   setBrowserBounds: (bounds: BrowserViewportBounds) =>
     ipcRenderer.invoke('glassbox:set-browser-bounds', bounds),
+
+  listProjects: () => ipcRenderer.invoke('glassbox:list-projects'),
+
+  upsertProject: (project: ProjectLauncherConfig) =>
+    ipcRenderer.invoke('glassbox:upsert-project', project),
+
+  removeProject: (projectId: string) =>
+    ipcRenderer.invoke('glassbox:remove-project', projectId),
+
+  readRepoConfig: (localPath: string) =>
+    ipcRenderer.invoke('glassbox:read-repo-config', localPath),
+
+  listPullRequests: (projectId: string, search?: string) =>
+    ipcRenderer.invoke('glassbox:list-pull-requests', projectId, search),
+
+  launchPullRequest: (projectId: string, pr: RemotePrSummary) =>
+    ipcRenderer.invoke('glassbox:launch-pull-request', projectId, pr),
+
+  getActivePrLaunch: () => ipcRenderer.invoke('glassbox:get-active-pr-launch'),
+
+  cleanupPrWorktree: (launchId: string) =>
+    ipcRenderer.invoke('glassbox:cleanup-pr-worktree', launchId),
 
   fetchLinkPreview: (url: string) => ipcRenderer.invoke('glassbox:fetch-link-preview', url),
 

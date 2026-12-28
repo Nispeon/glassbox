@@ -1,5 +1,11 @@
 import type { BrowserNavigationState } from '../core/navigation-gestures.js';
 import type { ChatMessage, WalkthroughSessionState } from '../core/types.js';
+import type {
+  LaunchedPrSession,
+  ProjectLauncherConfig,
+  RemotePrSummary,
+  RepoGlassboxConfig,
+} from '../launcher/index.js';
 import type { LinkPreviewData } from '../main/link-preview.js';
 
 export type { LinkPreviewData };
@@ -46,6 +52,14 @@ export interface GlassboxApi {
   resetBrowserSession(): Promise<void>;
   navigateBrowser(url: string): Promise<void>;
   setBrowserBounds(bounds: BrowserViewportBounds): Promise<void>;
+  listProjects?(): Promise<ProjectLauncherConfig[]>;
+  upsertProject?(project: ProjectLauncherConfig): Promise<ProjectLauncherConfig[]>;
+  removeProject?(projectId: string): Promise<ProjectLauncherConfig[]>;
+  readRepoConfig?(localPath: string): Promise<RepoGlassboxConfig | null>;
+  listPullRequests?(projectId: string, search?: string): Promise<RemotePrSummary[]>;
+  launchPullRequest?(projectId: string, pr: RemotePrSummary): Promise<LaunchedPrSession>;
+  getActivePrLaunch?(): Promise<LaunchedPrSession | null>;
+  cleanupPrWorktree?(launchId: string): Promise<LaunchedPrSession | null>;
   fetchLinkPreview?(url: string): Promise<LinkPreviewData>;
   openExternalUrl?(url: string): Promise<void>;
   getBrowserNavigationState?(): Promise<BrowserNavigationState>;
