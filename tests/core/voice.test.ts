@@ -684,4 +684,63 @@ describe('createVoiceController state machine', () => {
     expect(onAdvanceSpy).not.toHaveBeenCalled();
     expect(tts.requests).toHaveLength(1);
   });
+
+  it('prevents Auto-Play stall when tts is absent or narration text is empty after markdown stripping', async () => {
+    const fakeClock = createFakeClock();
+
+    // 1. Auto-Play enabled without options.tts resets autoPlayActive to false
+    const noTtsAdvance = vi.fn();
+    const noTtsController = createVoiceController({
+      clock: fakeClock.clock,
+      onAdvance: noTtsAdvance,
+    });
+    noTtsController.startAutoPlay();
+    expect(noTtsController.getSnapshot().autoPlayActive).toBe(true);
+
+    await noTtsController.narrateAndMaybeAdvance('Step one', 'en', { hasNext: true });
+    expect(noTtsController.getSnapshot()).toMatchObject({
+      state: 'idle',
+      currentText: null,
+      autoPlayActive: false,
+    });
+    expect(noTtsAdvance).not.toHaveBeenCalled();
+    expect(fakeClock.pendingCount()).toBe(0);
+
+    // 2. Auto-Play enabled with empty text (e.g. fenced-code-only content) and hasNext: true waits beat & advances
+    const tts = createControllableTts();
+    const emptyTextAdvance = vi.fn();
+    const emptyController = createVoiceController({
+      tts: tts.provider,
+      clock: fakeClock.clock,
+      autoPlayBeatMs: 400,
+      onAdvance: emptyTextAdvance,
+    });
+
+    const codeOnlySpeech = stripMarkdownForSpeech('```ts\nconst x = 1;\n```');
+    expect(codeOnlySpeech).toBe('');
+
+    emptyController.startAutoPlay();
+    const advanceNav = emptyController.narrateAndMaybeAdvance(codeOnlySpeech, 'en', {
+      hasNext: true,
+    });
+    expect(tts.requests).toHaveLength(0);
+    expect(fakeClock.pendingCount()).toBe(1);
+    expect(fakeClock.lastDelay()).toBe(400);
+    expect(emptyTextAdvance).not.toHaveBeenCalled();
+
+    fakeClock.flushAll();
+    await advanceNav;
+    expect(emptyTextAdvance).toHaveBeenCalledTimes(1);
+    expect(emptyController.getSnapshot().autoPlayActive).toBe(true);
+
+    // 3. Auto-Play enabled with empty text and hasNext: false resets autoPlayActive to false
+    await emptyController.narrateAndMaybeAdvance('   ', 'en', { hasNext: false });
+    expect(emptyController.getSnapshot()).toMatchObject({
+      state: 'idle',
+      currentText: null,
+      autoPlayActive: false,
+    });
+    expect(emptyTextAdvance).toHaveBeenCalledTimes(1);
+    expect(fakeClock.pendingCount()).toBe(0);
+  });
 });

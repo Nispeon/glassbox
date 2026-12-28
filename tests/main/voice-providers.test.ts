@@ -11,6 +11,8 @@ import {
   createVoiceService,
   CURATED_PIPER_VOICES,
   downloadToFile,
+  ELEVENLABS_VOICES,
+  OPENAI_VOICES,
   PIPER_BINARY_SHA256,
   PIPER_VOICES_REVISION,
   type SpawnImpl,
@@ -1067,5 +1069,86 @@ describe('voice-providers service', () => {
       service.synthesizeSpeech({ text: 'Hang forever', locale: 'en' }),
     ).rejects.toThrow(/timed out after 25ms/i);
     expect(killCalls).toEqual(['SIGKILL']);
+  });
+
+  it('rejects cross-provider voice IDs (Piper, Web Speech, OpenAI/ElevenLabs mismatch) in Cloud BYOK and falls back cleanly', async () => {
+    const { configStore, cacheDir } = setupTestEnv();
+    configStore.update({
+      provider: 'cloud-byok',
+      cloudVendor: 'openai',
+      openAiApiKey: 'sk-test-openai',
+      elevenLabsApiKey: 'el-test-key',
+    });
+
+    const openAiVoicesSent: string[] = [];
+    const elevenLabsUrls: string[] = [];
+    const audioOut = new Uint8Array([0x49, 0x44, 0x33, 0x04]);
+
+    const service = createVoiceService({
+      configStore,
+      cacheDir,
+      whichImpl: () => null,
+      fetchImpl: async (input, init) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url === 'https://api.openai.com/v1/audio/speech') {
+          const body = JSON.parse(init?.body as string) as { voice: string };
+          openAiVoicesSent.push(body.voice);
+        } else if (url.startsWith('https://api.elevenlabs.io/v1/text-to-speech/')) {
+          elevenLabsUrls.push(url);
+        }
+        return new Response(audioOut, {
+          status: 200,
+          headers: { 'Content-Type': 'audio/mpeg' },
+        });
+      },
+    });
+
+    // Piper, Web Speech, and ElevenLabs voices stored in voiceByLocale must NOT leak to OpenAI
+    for (const foreignVoice of [
+      CURATED_PIPER_VOICES.en.id,
+      'web-speech-en',
+      ELEVENLABS_VOICES[1].id,
+    ]) {
+      configStore.update({ cloudVendor: 'openai', voiceByLocale: { en: foreignVoice } });
+      await service.synthesizeSpeech({ text: 'OpenAI fallback check', locale: 'en' });
+    }
+    expect(openAiVoicesSent).toEqual([OPENAI_VOICES[0], OPENAI_VOICES[0], OPENAI_VOICES[0]]);
+
+    // Explicit valid OpenAI voiceId overrides invalid stored voice; invalid explicit voiceId falls back to valid stored voice
+    configStore.update({ cloudVendor: 'openai', voiceByLocale: { en: CURATED_PIPER_VOICES.en.id } });
+    await service.synthesizeSpeech({ text: 'Valid explicit', locale: 'en', voiceId: 'shimmer' });
+    configStore.update({ cloudVendor: 'openai', voiceByLocale: { en: 'nova' } });
+    await service.synthesizeSpeech({
+      text: 'Invalid explicit falls back to stored',
+      locale: 'en',
+      voiceId: 'web-speech-en',
+    });
+    expect(openAiVoicesSent.slice(3)).toEqual(['shimmer', 'nova']);
+
+    // Piper, Web Speech, and OpenAI voices stored in voiceByLocale must NOT leak to ElevenLabs
+    for (const foreignVoice of [
+      CURATED_PIPER_VOICES.en.id,
+      'web-speech-en',
+      'nova',
+    ]) {
+      configStore.update({ cloudVendor: 'elevenlabs', voiceByLocale: { en: foreignVoice } });
+      await service.synthesizeSpeech({ text: 'ElevenLabs fallback check', locale: 'en' });
+    }
+    expect(elevenLabsUrls).toEqual([
+      `https://api.elevenlabs.io/v1/text-to-speech/${ELEVENLABS_VOICES[0].id}`,
+      `https://api.elevenlabs.io/v1/text-to-speech/${ELEVENLABS_VOICES[0].id}`,
+      `https://api.elevenlabs.io/v1/text-to-speech/${ELEVENLABS_VOICES[0].id}`,
+    ]);
+
+    // Switching from an OpenAI voice to ElevenLabs and back isolates defaults cleanly
+    configStore.update({ cloudVendor: 'elevenlabs', voiceByLocale: { fr: 'nova' } });
+    await service.synthesizeSpeech({ text: 'Switch to ElevenLabs', locale: 'fr' });
+    configStore.update({ cloudVendor: 'openai', voiceByLocale: { fr: ELEVENLABS_VOICES[2].id } });
+    await service.synthesizeSpeech({ text: 'Switch back to OpenAI', locale: 'fr' });
+
+    expect(elevenLabsUrls[3]).toBe(
+      `https://api.elevenlabs.io/v1/text-to-speech/${ELEVENLABS_VOICES[0].id}`,
+    );
+    expect(openAiVoicesSent[5]).toBe(OPENAI_VOICES[0]);
   });
 });

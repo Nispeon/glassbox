@@ -600,6 +600,49 @@ export function createVoiceController(options: VoiceControllerOptions = {}): Voi
     });
   }
 
+  async function finishAutoPlayStep(hasNext: boolean): Promise<void> {
+    if (disposed) return;
+
+    if (snapshot.muted) {
+      if (snapshot.autoPlayActive) {
+        updateSnapshot({ autoPlayActive: false });
+      }
+      return;
+    }
+
+    if (!snapshot.autoPlayActive) {
+      return;
+    }
+
+    if (!hasNext) {
+      updateSnapshot({ autoPlayActive: false });
+      return;
+    }
+
+    const beatCompleted = await waitAutoPlayBeat();
+    if (disposed || !beatCompleted || !snapshot.autoPlayActive) {
+      return;
+    }
+
+    if (snapshot.muted) {
+      updateSnapshot({ autoPlayActive: false });
+      return;
+    }
+
+    try {
+      await options.onAdvance?.();
+    } catch (err) {
+      if (!disposed) {
+        updateSnapshot({
+          state: 'error',
+          autoPlayActive: false,
+          currentText: null,
+          error: formatVoiceError(err),
+        });
+      }
+    }
+  }
+
   const controller: VoiceController = {
     subscribe(listener) {
       listeners.add(listener);
@@ -683,53 +726,47 @@ export function createVoiceController(options: VoiceControllerOptions = {}): Voi
         return;
       }
 
+      if (!options.tts) {
+        cancelActiveOperation();
+        if (
+          snapshot.autoPlayActive ||
+          snapshot.state !== 'idle' ||
+          snapshot.currentText !== null
+        ) {
+          updateSnapshot({
+            autoPlayActive: false,
+            state: 'idle',
+            currentText: null,
+          });
+        }
+        return;
+      }
+
       const hasNext = navOptions?.hasNext ?? false;
+      if (text.trim().length === 0) {
+        cancelActiveOperation();
+        if (snapshot.state !== 'idle' || snapshot.currentText !== null) {
+          updateSnapshot({ state: 'idle', currentText: null });
+        }
+        await finishAutoPlayStep(hasNext);
+        return;
+      }
+
       const completed = await controller.speak(
         text,
         locale,
         navOptions?.voiceId !== undefined ? { voiceId: navOptions.voiceId } : undefined,
       );
 
-      if (disposed) return;
-
-      if (snapshot.muted) {
-        if (snapshot.autoPlayActive) {
+      if (!completed) {
+        if (disposed) return;
+        if (snapshot.muted && snapshot.autoPlayActive) {
           updateSnapshot({ autoPlayActive: false });
         }
         return;
       }
 
-      if (!completed || !snapshot.autoPlayActive) {
-        return;
-      }
-
-      if (!hasNext) {
-        updateSnapshot({ autoPlayActive: false });
-        return;
-      }
-
-      const beatCompleted = await waitAutoPlayBeat();
-      if (disposed || !beatCompleted || !snapshot.autoPlayActive) {
-        return;
-      }
-
-      if (snapshot.muted) {
-        updateSnapshot({ autoPlayActive: false });
-        return;
-      }
-
-      try {
-        await options.onAdvance?.();
-      } catch (err) {
-        if (!disposed) {
-          updateSnapshot({
-            state: 'error',
-            autoPlayActive: false,
-            currentText: null,
-            error: formatVoiceError(err),
-          });
-        }
-      }
+      await finishAutoPlayStep(hasNext);
     },
 
     startAutoPlay() {

@@ -377,20 +377,32 @@ function runSpawn(
   });
 }
 
-function resolveOpenAiVoice(requestedId: string | undefined, configuredId: string): string {
-  const candidate = (requestedId ?? configuredId).trim();
-  if (candidate && !ELEVENLABS_VOICE_SET.has(candidate)) {
-    return candidate;
+function resolveAllowlistedVoice(
+  requestedId: string | undefined,
+  configuredId: string,
+  allowlist: ReadonlySet<string>,
+  fallbackId: string,
+): string {
+  for (const raw of [requestedId, configuredId]) {
+    const candidate = raw?.trim();
+    if (candidate && allowlist.has(candidate)) {
+      return candidate;
+    }
   }
-  return OPENAI_VOICES[0];
+  return fallbackId;
+}
+
+function resolveOpenAiVoice(requestedId: string | undefined, configuredId: string): string {
+  return resolveAllowlistedVoice(requestedId, configuredId, OPENAI_VOICE_SET, OPENAI_VOICES[0]);
 }
 
 function resolveElevenLabsVoice(requestedId: string | undefined, configuredId: string): string {
-  const candidate = (requestedId ?? configuredId).trim();
-  if (candidate && !OPENAI_VOICE_SET.has(candidate)) {
-    return candidate;
-  }
-  return ELEVENLABS_VOICES[0].id;
+  return resolveAllowlistedVoice(
+    requestedId,
+    configuredId,
+    ELEVENLABS_VOICE_SET,
+    ELEVENLABS_VOICES[0].id,
+  );
 }
 
 /**
