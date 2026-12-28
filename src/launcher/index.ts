@@ -22,10 +22,13 @@ export {
 } from './pr-provider.js';
 export {
   buildAgentLaunchCommand,
+  createLaunchSessionTracker,
   createPrLauncher,
   resolveDefaultWorktreeBaseDir,
+  splitCommandArgs,
   type AgentCommandSpec,
   type LaunchPullRequestInput,
+  type LaunchSessionTracker,
   type LaunchedPrSession,
   type LaunchedPrStatus,
   type PrLauncher,

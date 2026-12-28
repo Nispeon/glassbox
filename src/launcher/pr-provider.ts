@@ -12,6 +12,8 @@ export const RemotePrSummarySchema = z.object({
   author: z.string(),
   headRefName: z.string().trim().min(1),
   baseRefName: z.string().trim().min(1),
+  headRefOid: z.string().trim().min(1).optional(),
+  isCrossRepository: z.boolean().optional(),
   url: z.string().trim().min(1),
   state: z.string(),
   isDraft: z.boolean(),
@@ -50,6 +52,8 @@ const GhPrRowSchema = z.object({
     .optional(),
   headRefName: z.string(),
   baseRefName: z.string(),
+  headRefOid: z.string().trim().min(1).optional(),
+  isCrossRepository: z.boolean().optional(),
   url: z.string(),
   state: z.string(),
   isDraft: z.boolean().default(false),
@@ -139,23 +143,34 @@ export function createGitHubGhProvider(deps?: {
       }
 
       const safeRepo = parsedRepo.data;
-      const rawLimit = opts?.limit ?? 30;
-      const limit = Math.max(1, Math.min(100, Math.floor(rawLimit)));
+      const rawLimit = opts?.limit;
+      const finiteLimit =
+        typeof rawLimit === 'number' && Number.isFinite(rawLimit) ? rawLimit : 100;
+      const limit = Math.max(1, Math.min(100, Math.floor(finiteLimit)));
+      const trimmedSearch = opts?.search?.trim() ?? '';
+
+      const ghArgs = [
+        'pr',
+        'list',
+        '--repo',
+        safeRepo,
+        '--state',
+        'open',
+        '--limit',
+        String(limit),
+        '--json',
+        'number,title,author,headRefName,baseRefName,headRefOid,isCrossRepository,url,state,isDraft,updatedAt',
+      ];
+      if (trimmedSearch.length > 0) {
+        const normalizedQuery = /^#\d+$/.test(trimmedSearch)
+          ? trimmedSearch.slice(1)
+          : trimmedSearch;
+        ghArgs.push(`--search=${normalizedQuery}`);
+      }
 
       let stdout: string;
       try {
-        const result = await execFile('gh', [
-          'pr',
-          'list',
-          '--repo',
-          safeRepo,
-          '--state',
-          'open',
-          '--limit',
-          String(limit),
-          '--json',
-          'number,title,author,headRefName,baseRefName,url,state,isDraft,updatedAt',
-        ]);
+        const result = await execFile('gh', ghArgs);
         stdout = result.stdout;
       } catch (error) {
         throw formatGhError(safeRepo, error);
@@ -180,6 +195,10 @@ export function createGitHubGhProvider(deps?: {
         author: extractAuthorName(row.author),
         headRefName: row.headRefName,
         baseRefName: row.baseRefName,
+        ...(row.headRefOid !== undefined ? { headRefOid: row.headRefOid } : {}),
+        ...(row.isCrossRepository !== undefined
+          ? { isCrossRepository: row.isCrossRepository }
+          : {}),
         url: row.url,
         state: row.state,
         isDraft: row.isDraft,
@@ -187,10 +206,10 @@ export function createGitHubGhProvider(deps?: {
         source: 'github',
       }));
 
-      if (!opts?.search || opts.search.trim().length === 0) {
+      if (trimmedSearch.length === 0) {
         return summaries;
       }
-      return summaries.filter((pr) => matchesSearch(pr, opts.search!));
+      return summaries.filter((pr) => matchesSearch(pr, trimmedSearch));
     },
   };
 }

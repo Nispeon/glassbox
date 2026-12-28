@@ -75,11 +75,22 @@ export function PrLauncherModal({
   const [savingProject, setSavingProject] = useState(false);
 
   const prRequestSeq = useRef(0);
+  const searchRequestSeq = useRef(0);
+  const searchDebounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const repoConfigReqSeq = useRef(0);
   const agentCliTouchedRef = useRef(false);
 
+  const clearSearchDebounce = useCallback(() => {
+    if (searchDebounceTimer.current !== null) {
+      clearTimeout(searchDebounceTimer.current);
+      searchDebounceTimer.current = null;
+    }
+  }, []);
+
   const loadPullRequests = useCallback(
     async (projectId: string) => {
+      clearSearchDebounce();
+      searchRequestSeq.current += 1;
       if (!api?.listPullRequests || !projectId) {
         setPrs([]);
         return;
@@ -101,7 +112,7 @@ export function PrLauncherModal({
         }
       }
     },
-    [api, t.prLauncher.loadPrsErrorFallback],
+    [api, clearSearchDebounce, t.prLauncher.loadPrsErrorFallback],
   );
 
   useEffect(() => {
@@ -134,6 +145,52 @@ export function PrLauncherModal({
     if (!open || !selectedProjectId) return;
     void loadPullRequests(selectedProjectId);
   }, [open, selectedProjectId, loadPullRequests]);
+
+  useEffect(() => {
+    clearSearchDebounce();
+    if (!open || !selectedProjectId || !api?.listPullRequests) {
+      return;
+    }
+    const trimmedSearch = search.trim();
+    if (!trimmedSearch) {
+      return;
+    }
+
+    const listPullRequests = api.listPullRequests;
+    searchDebounceTimer.current = setTimeout(() => {
+      searchDebounceTimer.current = null;
+      const searchReqId = ++searchRequestSeq.current;
+      const loadReqIdAtStart = prRequestSeq.current;
+
+      void listPullRequests(selectedProjectId, trimmedSearch)
+        .then((remoteResults) => {
+          if (
+            searchReqId !== searchRequestSeq.current ||
+            loadReqIdAtStart !== prRequestSeq.current
+          ) {
+            return;
+          }
+          setPrs((prev) => {
+            const byId = new Map<string, RemotePrSummary>();
+            for (const item of prev) {
+              byId.set(item.id, item);
+            }
+            for (const item of remoteResults) {
+              byId.set(item.id, item);
+            }
+            return Array.from(byId.values());
+          });
+        })
+        .catch(() => {
+          // Keep locally loaded PRs visible if debounced remote search fails.
+        });
+    }, 300);
+
+    return () => {
+      clearSearchDebounce();
+      searchRequestSeq.current += 1;
+    };
+  }, [open, selectedProjectId, search, api, clearSearchDebounce]);
 
   const filteredPrs = useMemo(() => {
     const query = search.trim().toLowerCase();

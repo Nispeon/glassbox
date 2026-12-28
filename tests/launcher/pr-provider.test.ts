@@ -46,7 +46,7 @@ describe('GitHub gh PR Provider', () => {
       '--limit',
       '25',
       '--json',
-      'number,title,author,headRefName,baseRefName,url,state,isDraft,updatedAt',
+      'number,title,author,headRefName,baseRefName,headRefOid,isCrossRepository,url,state,isDraft,updatedAt',
     ]);
 
     expect(prs).toEqual([
@@ -165,5 +165,68 @@ describe('GitHub gh PR Provider', () => {
     const badJsonExec = vi.fn(async () => ({ stdout: 'not json', stderr: '' }));
     const badJsonProvider = createGitHubGhProvider({ execFile: badJsonExec });
     await expect(badJsonProvider.listOpenPrs('acme/webapp')).rejects.toThrow(/parse|json/i);
+  });
+
+  it('defaults limit to 100, guards NaN limit, passes --search=..., and maps headRefOid/isCrossRepository', async () => {
+    const execFile = vi.fn(async () => ({
+      stdout: JSON.stringify([
+        {
+          number: 77,
+          title: 'Fork PR fix',
+          author: { login: 'eve' },
+          headRefName: 'main',
+          baseRefName: 'main',
+          headRefOid: 'deadbeef1234',
+          isCrossRepository: true,
+          url: 'https://github.com/acme/webapp/pull/77',
+          state: 'OPEN',
+          isDraft: false,
+          updatedAt: '2026-12-03T10:00:00Z',
+        },
+      ]),
+      stderr: '',
+    }));
+
+    const provider = createGitHubGhProvider({ execFile });
+
+    const defaultPrs = await provider.listOpenPrs('acme/webapp');
+    expect(execFile).toHaveBeenLastCalledWith('gh', [
+      'pr',
+      'list',
+      '--repo',
+      'acme/webapp',
+      '--state',
+      'open',
+      '--limit',
+      '100',
+      '--json',
+      'number,title,author,headRefName,baseRefName,headRefOid,isCrossRepository,url,state,isDraft,updatedAt',
+    ]);
+    expect(defaultPrs[0]).toMatchObject({
+      number: 77,
+      headRefOid: 'deadbeef1234',
+      isCrossRepository: true,
+    });
+
+    await provider.listOpenPrs('acme/webapp', { limit: Number.NaN, search: '#77' });
+    expect(execFile).toHaveBeenLastCalledWith('gh', [
+      'pr',
+      'list',
+      '--repo',
+      'acme/webapp',
+      '--state',
+      'open',
+      '--limit',
+      '100',
+      '--json',
+      'number,title,author,headRefName,baseRefName,headRefOid,isCrossRepository,url,state,isDraft,updatedAt',
+      '--search=77',
+    ]);
+
+    await provider.listOpenPrs('acme/webapp', { search: '-leading-dash' });
+    expect(execFile).toHaveBeenLastCalledWith(
+      'gh',
+      expect.arrayContaining(['--search=-leading-dash']),
+    );
   });
 });

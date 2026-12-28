@@ -8,10 +8,14 @@ import type { ProjectLauncherConfig } from '../../src/launcher/project-config.js
 import type { RemotePrSummary } from '../../src/launcher/pr-provider.js';
 import {
   buildAgentLaunchCommand,
+  createLaunchSessionTracker,
   createPrLauncher,
   resolveDefaultWorktreeBaseDir,
+  splitCommandArgs,
   type SpawnedProcess,
 } from '../../src/launcher/pr-launcher.js';
+import { createWalkthroughEngine } from '../../src/core/engine.js';
+import type { BrowserDriver } from '../../src/core/types.js';
 
 const tempDirs: string[] = [];
 
@@ -61,11 +65,34 @@ async function setupTempGitRepoWithPrBranch(): Promise<{
   await runGit(seedPath, ['add', 'feature.txt']);
   await runGit(seedPath, ['commit', '-m', 'Add promo UI feature']);
   await runGit(seedPath, ['push', '-u', 'origin', prBranch]);
+  await runGit(seedPath, ['push', 'origin', 'HEAD:refs/pull/42/head']);
 
   // Clone main into localPath (this simulates the user's main checkout)
   await runGit(root, ['clone', '--branch', 'main', remotePath, localPath]);
 
   return { localPath, remotePath, prBranch };
+}
+
+function createFakeSpawnedProcess(
+  pid: number,
+  opts?: { spawnError?: Error },
+): EventEmitter & SpawnedProcess & { kill: ReturnType<typeof vi.fn> } {
+  const emitter = new EventEmitter() as EventEmitter &
+    SpawnedProcess & { kill: ReturnType<typeof vi.fn> };
+  emitter.pid = pid;
+  emitter.killed = false;
+  emitter.kill = vi.fn(() => {
+    emitter.killed = true;
+    return true;
+  });
+  queueMicrotask(() => {
+    if (opts?.spawnError) {
+      emitter.emit('error', opts.spawnError);
+    } else {
+      emitter.emit('spawn');
+    }
+  });
+  return emitter;
 }
 
 afterEach(() => {
@@ -121,6 +148,38 @@ describe('buildAgentLaunchCommand', () => {
   it('throws when custom agentCli is missing customAgentCmd', () => {
     expect(() => buildAgentLaunchCommand('custom', 'hello')).toThrow(/customAgentCmd/i);
   });
+
+  it('preserves Windows backslashes and POSIX escaped spaces/quotes in splitCommandArgs', () => {
+    expect(splitCommandArgs('C:\\Tools\\agent.exe', 'win32')).toEqual(['C:\\Tools\\agent.exe']);
+    expect(splitCommandArgs('C:\\Tools\\agent.exe', 'linux')).toEqual(['C:\\Tools\\agent.exe']);
+
+    expect(splitCommandArgs('"C:\\Program Files\\Agent\\agent.exe" --flag', 'win32')).toEqual([
+      'C:\\Program Files\\Agent\\agent.exe',
+      '--flag',
+    ]);
+    expect(splitCommandArgs('"C:\\Program Files\\Agent\\agent.exe" --flag', 'linux')).toEqual([
+      'C:\\Program Files\\Agent\\agent.exe',
+      '--flag',
+    ]);
+
+    expect(splitCommandArgs('\\\\server\\share\\agent.exe', 'win32')).toEqual([
+      '\\\\server\\share\\agent.exe',
+    ]);
+    expect(splitCommandArgs('"say \\"hi\\""', 'win32')).toEqual(['say "hi"']);
+
+    expect(
+      splitCommandArgs('/path/with\\ spaces/agent --arg "quoted \\"text\\"" \'raw\\ text\'', 'linux'),
+    ).toEqual(['/path/with spaces/agent', '--arg', 'quoted "text"', 'raw\\ text']);
+
+    expect(
+      buildAgentLaunchCommand('custom', 'run task', {
+        customAgentCmd: '"C:\\Program Files\\Agent\\agent.exe" --flag',
+      }),
+    ).toEqual({
+      command: 'C:\\Program Files\\Agent\\agent.exe',
+      args: ['--flag', 'run task'],
+    });
+  });
 });
 
 describe('createPrLauncher', () => {
@@ -151,15 +210,7 @@ describe('createPrLauncher', () => {
     }> = [];
 
     const spawnProcess = vi.fn((command, args, options) => {
-      const proc: SpawnedProcess & { kill: ReturnType<typeof vi.fn> } = {
-        pid: 10_000 + spawned.length,
-        killed: false,
-        kill: vi.fn(() => {
-          proc.killed = true;
-          return true;
-        }),
-        on: vi.fn().mockReturnThis(),
-      };
+      const proc = createFakeSpawnedProcess(10_000 + spawned.length);
       spawned.push({
         command,
         args,
@@ -242,12 +293,11 @@ describe('createPrLauncher', () => {
     const { localPath } = await setupTempGitRepoWithPrBranch();
     const worktreeBaseDir = makeTempDir('gb-worktrees-');
 
-    const killMock = vi.fn(() => true);
-    const spawnProcess = vi.fn(() => ({
-      pid: 22222,
-      kill: killMock,
-      on: vi.fn().mockReturnThis(),
-    }));
+    let proc: ReturnType<typeof createFakeSpawnedProcess> | undefined;
+    const spawnProcess = vi.fn(() => {
+      proc = createFakeSpawnedProcess(22222);
+      return proc;
+    });
 
     const launcher = createPrLauncher({ spawnProcess });
     const launched = await launcher.launchPullRequest({
@@ -267,7 +317,7 @@ describe('createPrLauncher', () => {
     expect(spawnProcess).toHaveBeenCalledTimes(1);
 
     const cleaned = await launcher.cleanupWorktree(launched.launchId);
-    expect(killMock).toHaveBeenCalledTimes(1);
+    expect(proc?.kill).toHaveBeenCalledTimes(1);
     expect(cleaned?.status).toBe('cleaned');
     expect(existsSync(launched.worktreePath)).toBe(false);
   });
@@ -303,9 +353,7 @@ describe('createPrLauncher', () => {
 
     const procs: Array<EventEmitter & SpawnedProcess> = [];
     const spawnProcess = vi.fn(() => {
-      const emitter = new EventEmitter() as EventEmitter & SpawnedProcess;
-      emitter.pid = 30_000 + procs.length;
-      emitter.kill = vi.fn(() => true);
+      const emitter = createFakeSpawnedProcess(30_000 + procs.length);
       procs.push(emitter);
       return emitter;
     });
@@ -389,19 +437,100 @@ describe('createPrLauncher', () => {
     expect(spawnProcess).not.toHaveBeenCalled();
   });
 
-  it('falls back to explicit refs/heads/<branch> when pull/<number>/head fetch fails', async () => {
+  it('rejects launchPullRequest and stops devProc when agentProc emits async ENOENT error', async () => {
+    const worktreeBaseDir = makeTempDir('gb-worktrees-');
+    const execGit = vi.fn(async () => ({ stdout: '', stderr: '' }));
+    let devProc: (EventEmitter & SpawnedProcess & { kill: ReturnType<typeof vi.fn> }) | undefined;
+    const spawnProcess = vi.fn((command: string) => {
+      if (command === 'npm run dev') {
+        devProc = createFakeSpawnedProcess(45_001);
+        return devProc;
+      }
+      const err = Object.assign(new Error('spawn claude ENOENT'), { code: 'ENOENT' });
+      return createFakeSpawnedProcess(45_002, { spawnError: err });
+    });
+
+    const launcher = createPrLauncher({ execGit, spawnProcess });
+    await expect(
+      launcher.launchPullRequest({
+        project: {
+          id: 'proj-async-agent-err',
+          repo: 'acme/webapp',
+          localPath: '/tmp/repo',
+          devCommand: 'npm run dev',
+          agentCli: 'claude',
+          worktreeBaseDir,
+        },
+        pr: samplePr,
+      }),
+    ).rejects.toMatchObject({ code: 'ENOENT' });
+
+    expect(devProc?.kill).toHaveBeenCalledTimes(1);
+    const record = launcher.getActiveLaunch();
+    expect(record?.status).toBe('stopped');
+    expect(record?.devServerRunning).toBe(false);
+    expect(record?.agentRunning).toBe(false);
+  });
+
+  it('rejects launchPullRequest and skips agentProc when devProc emits async error', async () => {
+    const worktreeBaseDir = makeTempDir('gb-worktrees-');
+    const execGit = vi.fn(async () => ({ stdout: '', stderr: '' }));
+    const spawnProcess = vi.fn(() => {
+      const err = Object.assign(new Error('spawn missing-dev ENOENT'), { code: 'ENOENT' });
+      return createFakeSpawnedProcess(46_001, { spawnError: err });
+    });
+
+    const launcher = createPrLauncher({ execGit, spawnProcess });
+    await expect(
+      launcher.launchPullRequest({
+        project: {
+          id: 'proj-async-dev-err',
+          repo: 'acme/webapp',
+          localPath: '/tmp/repo',
+          devCommand: 'missing-dev',
+          agentCli: 'claude',
+          worktreeBaseDir,
+        },
+        pr: samplePr,
+      }),
+    ).rejects.toMatchObject({ code: 'ENOENT' });
+
+    expect(spawnProcess).toHaveBeenCalledTimes(1);
+    expect(launcher.getActiveLaunch()?.status).toBe('stopped');
+  });
+
+  it('rejects asynchronously with ENOENT when real defaultSpawnProcess launches a nonexistent command', async () => {
+    const worktreeBaseDir = makeTempDir('gb-worktrees-');
+    const execGit = vi.fn(async () => ({ stdout: '', stderr: '' }));
+    const launcher = createPrLauncher({ execGit });
+
+    await expect(
+      launcher.launchPullRequest({
+        project: {
+          id: 'proj-real-enoent',
+          repo: 'acme/webapp',
+          localPath: '/tmp/repo',
+          agentCli: 'custom',
+          customAgentCmd: 'glassbox-nonexistent-binary-999999',
+          worktreeBaseDir,
+        },
+        pr: samplePr,
+      }),
+    ).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('falls back to explicit refs/heads/<branch> when pull/<number>/head fails and FETCH_HEAD matches headRefOid', async () => {
     const worktreeBaseDir = makeTempDir('gb-worktrees-');
     const execGit = vi.fn(async (_file: string, args: readonly string[]) => {
       if (args.includes('pull/42/head')) {
         throw new Error('no pull ref');
       }
+      if (args.includes('rev-parse') && args.includes('FETCH_HEAD')) {
+        return { stdout: 'AbCdEf1234567890\n', stderr: '' };
+      }
       return { stdout: '', stderr: '' };
     });
-    const spawnProcess = vi.fn(() => ({
-      pid: 41_000,
-      kill: vi.fn(() => true),
-      on: vi.fn().mockReturnThis(),
-    }));
+    const spawnProcess = vi.fn(() => createFakeSpawnedProcess(41_000));
 
     const launcher = createPrLauncher({ execGit, spawnProcess });
     await launcher.launchPullRequest({
@@ -412,7 +541,7 @@ describe('createPrLauncher', () => {
         agentCli: 'claude',
         worktreeBaseDir,
       },
-      pr: samplePr,
+      pr: { ...samplePr, headRefOid: 'abcdef1234567890', isCrossRepository: false },
     });
 
     expect(execGit).toHaveBeenCalledWith('git', [
@@ -423,6 +552,105 @@ describe('createPrLauncher', () => {
       'origin',
       'refs/heads/feat/promo-ui',
     ]);
+    expect(execGit).toHaveBeenCalledWith('git', [
+      '-C',
+      '/tmp/repo',
+      'rev-parse',
+      'FETCH_HEAD',
+    ]);
+  });
+
+  it('refuses unsafe branch fallback for fork PRs (isCrossRepository: true) or missing headRefOid', async () => {
+    const worktreeBaseDir = makeTempDir('gb-worktrees-');
+    const execGit = vi.fn(async (_file: string, args: readonly string[]) => {
+      if (args.includes('pull/42/head')) {
+        throw new Error('no pull ref');
+      }
+      return { stdout: '', stderr: '' };
+    });
+    const spawnProcess = vi.fn();
+
+    const launcher = createPrLauncher({ execGit, spawnProcess });
+    const project: ProjectLauncherConfig = {
+      id: 'proj-fork',
+      repo: 'acme/webapp',
+      localPath: '/tmp/repo',
+      agentCli: 'claude',
+      worktreeBaseDir,
+    };
+
+    await expect(
+      launcher.launchPullRequest({
+        project,
+        pr: { ...samplePr, headRefName: 'main', isCrossRepository: true, headRefOid: 'deadbeef' },
+      }),
+    ).rejects.toThrow(/fork|cross-repository|refusing unsafe branch fallback/i);
+
+    await expect(
+      launcher.launchPullRequest({
+        project,
+        pr: { ...samplePr, headRefOid: undefined },
+      }),
+    ).rejects.toThrow(/headRefOid|refusing unsafe branch fallback/i);
+
+    expect(execGit).not.toHaveBeenCalledWith(
+      'git',
+      expect.arrayContaining(['refs/heads/main']),
+    );
+    expect(spawnProcess).not.toHaveBeenCalled();
+  });
+
+  it('throws when fallback fetch rev-parse FETCH_HEAD mismatches headRefOid', async () => {
+    const worktreeBaseDir = makeTempDir('gb-worktrees-');
+    const execGit = vi.fn(async (_file: string, args: readonly string[]) => {
+      if (args.includes('pull/42/head')) {
+        throw new Error('no pull ref');
+      }
+      if (args.includes('rev-parse') && args.includes('FETCH_HEAD')) {
+        return { stdout: '9999999999999999\n', stderr: '' };
+      }
+      return { stdout: '', stderr: '' };
+    });
+    const spawnProcess = vi.fn();
+
+    const launcher = createPrLauncher({ execGit, spawnProcess });
+    await expect(
+      launcher.launchPullRequest({
+        project: {
+          id: 'proj-sha-mismatch',
+          repo: 'acme/webapp',
+          localPath: '/tmp/repo',
+          agentCli: 'claude',
+          worktreeBaseDir,
+        },
+        pr: { ...samplePr, headRefOid: '1111111111111111', isCrossRepository: false },
+      }),
+    ).rejects.toThrow(/does not match expected headRefOid/i);
+
+    expect(spawnProcess).not.toHaveBeenCalled();
+  });
+
+  it('retires prior launch records on re-launch so cleanupWorktree leaves getActiveLaunch() as null', async () => {
+    const worktreeBaseDir = makeTempDir('gb-worktrees-');
+    const execGit = vi.fn(async () => ({ stdout: '', stderr: '' }));
+    let pidSeq = 60_000;
+    const spawnProcess = vi.fn(() => createFakeSpawnedProcess(pidSeq++));
+
+    const launcher = createPrLauncher({ execGit, spawnProcess });
+    const project: ProjectLauncherConfig = {
+      id: 'proj-relaunch',
+      repo: 'acme/webapp',
+      localPath: '/tmp/repo',
+      agentCli: 'claude',
+      worktreeBaseDir,
+    };
+
+    const first = await launcher.launchPullRequest({ project, pr: samplePr });
+    const second = await launcher.launchPullRequest({ project, pr: samplePr });
+    expect(second.launchId).not.toBe(first.launchId);
+
+    await launcher.cleanupWorktree(second.launchId);
+    expect(launcher.getActiveLaunch()).toBeNull();
   });
 
   it('creates default worktree base directory under ~/.cache/glassbox/worktrees with 0o700 permissions', async () => {
@@ -430,11 +658,7 @@ describe('createPrLauncher', () => {
     vi.spyOn(os, 'homedir').mockReturnValue(fakeHome);
 
     const { localPath } = await setupTempGitRepoWithPrBranch();
-    const spawnProcess = vi.fn(() => ({
-      pid: 51_000,
-      kill: vi.fn(() => true),
-      on: vi.fn().mockReturnThis(),
-    }));
+    const spawnProcess = vi.fn(() => createFakeSpawnedProcess(51_000));
 
     const launcher = createPrLauncher({ spawnProcess });
     const launched = await launcher.launchPullRequest({
@@ -454,5 +678,106 @@ describe('createPrLauncher', () => {
     expect(existsSync(launched.worktreePath)).toBe(true);
 
     await launcher.cleanupWorktree(launched.launchId);
+  });
+});
+
+describe('createLaunchSessionTracker', () => {
+  function makeStubBrowser(): BrowserDriver {
+    return {
+      goto: vi.fn(async () => undefined),
+      performAction: vi.fn(async () => undefined),
+      highlight: vi.fn(async () => undefined),
+      highlightMany: vi.fn(async () => undefined),
+      clearHighlight: vi.fn(async () => undefined),
+      getCurrentUrl: vi.fn(async () => 'http://localhost:3000'),
+      captureScreenshot: vi.fn(async () => undefined),
+      captureDomSnapshot: vi.fn(async () => ''),
+      beginStepCapture: vi.fn(async () => undefined),
+      endStepCapture: vi.fn(async () => ({
+        url: 'http://localhost:3000',
+        network: [],
+        webSockets: [],
+        consoleLogs: [],
+      })),
+      resetSession: vi.fn(async () => undefined),
+    };
+  }
+
+  it('does not stop a newly launched PR when ending a pre-existing session, but stops it when ending its own session', async () => {
+    const worktreeBaseDir = makeTempDir('gb-worktrees-');
+    const execGit = vi.fn(async () => ({ stdout: '', stderr: '' }));
+    const spawnProcess = vi.fn(() => createFakeSpawnedProcess(70_000));
+    const launcher = createPrLauncher({ execGit, spawnProcess });
+
+    const engine = createWalkthroughEngine({ browser: makeStubBrowser() });
+    const tracker = createLaunchSessionTracker();
+    const unsubscribe = engine.subscribe((state) => tracker.onSessionUpdate(state));
+
+    try {
+      const preexisting = engine.createSession({
+        title: 'Existing walkthrough',
+        baseUrl: 'http://localhost:3000',
+        steps: [
+          {
+            id: 's1',
+            title: 'Step 1',
+            headline: 'Old session',
+            action: { type: 'goto', url: '/' },
+          },
+        ],
+      });
+
+      const launched = await launcher.launchPullRequest({
+        project: {
+          id: 'proj-tracker',
+          repo: 'acme/webapp',
+          localPath: '/tmp/repo',
+          agentCli: 'claude',
+          worktreeBaseDir,
+        },
+        pr: {
+          id: 'github:acme/webapp#42',
+          number: 42,
+          title: 'PR #42',
+          author: 'alice',
+          headRefName: 'feat/promo-ui',
+          baseRefName: 'main',
+          url: 'https://github.com/acme/webapp/pull/42',
+          state: 'OPEN',
+          isDraft: false,
+          updatedAt: '2026-12-01T12:00:00Z',
+          source: 'github',
+        },
+      });
+      tracker.onLaunchStarted(launched.launchId, engine.getActiveSession()?.sessionId ?? null);
+
+      // Ending the pre-existing session must NOT stop the newly launched PR.
+      engine.endSession(preexisting.sessionId);
+      const unrelatedLaunchId = tracker.consumeSessionLaunch(preexisting.sessionId);
+      expect(unrelatedLaunchId).toBeNull();
+      expect(launcher.getActiveLaunch()?.status).toBe('running');
+
+      // Now the launched PR's agent creates its own walkthrough session.
+      const prSession = engine.createSession({
+        title: 'PR #42 walkthrough',
+        baseUrl: 'http://localhost:3000',
+        steps: [
+          {
+            id: 's1',
+            title: 'PR step',
+            headline: 'New session',
+            action: { type: 'goto', url: '/' },
+          },
+        ],
+      });
+
+      engine.endSession(prSession.sessionId);
+      const associatedLaunchId = tracker.consumeSessionLaunch(prSession.sessionId);
+      expect(associatedLaunchId).toBe(launched.launchId);
+      await launcher.stopLaunchedProcesses(associatedLaunchId!);
+      expect(launcher.getActiveLaunch()?.status).toBe('stopped');
+    } finally {
+      unsubscribe();
+    }
   });
 });

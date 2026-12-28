@@ -552,4 +552,71 @@ describe('Remote PR Launcher UI', () => {
     expect(within(frDialog).getByRole('tab', { name: fr.prLauncher.pullRequestsTab })).toBeInTheDocument();
     expect(within(frDialog).getByRole('tab', { name: fr.prLauncher.projectsTab })).toBeInTheDocument();
   });
+
+  it('debounces remote PR search and merges older matching PRs by id', async () => {
+    const project: ProjectLauncherConfig = {
+      id: 'proj-1',
+      repo: 'acme/webapp',
+      localPath: '/srv/repos/webapp',
+      agentCli: 'claude',
+    };
+    const initialPrs: RemotePrSummary[] = [
+      {
+        id: 'github:acme/webapp#200',
+        number: 200,
+        title: 'Recent PR',
+        author: 'alice',
+        headRefName: 'feat/recent',
+        baseRefName: 'main',
+        url: 'https://github.com/acme/webapp/pull/200',
+        state: 'OPEN',
+        isDraft: false,
+        updatedAt: '2026-12-05T10:00:00Z',
+        source: 'github',
+      },
+    ];
+    const olderPr: RemotePrSummary = {
+      id: 'github:acme/webapp#12',
+      number: 12,
+      title: 'Legacy billing migration',
+      author: 'bob',
+      headRefName: 'feat/legacy-billing',
+      baseRefName: 'main',
+      url: 'https://github.com/acme/webapp/pull/12',
+      state: 'OPEN',
+      isDraft: false,
+      updatedAt: '2026-01-01T10:00:00Z',
+      source: 'github',
+    };
+
+    const { api, listPullRequests } = makeFakeApi({ projects: [project], prs: initialPrs });
+    listPullRequests.mockImplementation(async (_projectId: string, search?: string) => {
+      if (search === 'legacy') {
+        return [olderPr];
+      }
+      return [...initialPrs];
+    });
+
+    const user = userEvent.setup();
+    render(<App api={api} />);
+
+    const topBar = screen.getByRole('banner');
+    await user.click(within(topBar).getByRole('button', { name: /open pr/i }));
+    const dialog = await screen.findByRole('dialog', { name: /remote pr launcher/i });
+
+    expect(await within(dialog).findByText('#200')).toBeInTheDocument();
+
+    const searchInput = within(dialog).getByRole('textbox', { name: /search pull requests/i });
+    fireEvent.change(searchInput, { target: { value: 'legacy' } });
+
+    await waitFor(() => {
+      expect(listPullRequests).toHaveBeenCalledWith('proj-1', 'legacy');
+      expect(within(dialog).getByText('#12')).toBeInTheDocument();
+    });
+
+    // Clearing search keeps merged PRs visible alongside initial PRs
+    fireEvent.change(searchInput, { target: { value: '' } });
+    expect(within(dialog).getByText('#200')).toBeInTheDocument();
+    expect(within(dialog).getByText('#12')).toBeInTheDocument();
+  });
 });

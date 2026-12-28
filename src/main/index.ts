@@ -24,9 +24,11 @@ import {
   ProjectLauncherConfigSchema,
   RemotePrSummarySchema,
   createGitHubGhProvider,
+  createLaunchSessionTracker,
   createPrLauncher,
   createProjectRegistry,
   readRepoConfig,
+  type LaunchSessionTracker,
   type PrLauncher,
   type ProjectRegistry,
   type RemotePrProvider,
@@ -238,17 +240,19 @@ async function createAppWindow(): Promise<void> {
     defaultHeartbeatMs: parsePositiveInt(process.env.GLASSBOX_HEARTBEAT_MS, 10_000),
   });
 
+  const projectRegistry = createProjectRegistry();
+  const prProvider = createGitHubGhProvider();
+  prLauncher = createPrLauncher();
+  const launchTracker = createLaunchSessionTracker();
+
   unsubscribeEngine = engine.subscribe((state) => {
+    launchTracker.onSessionUpdate(state);
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('glassbox:session-update', state);
     }
   });
 
-  const projectRegistry = createProjectRegistry();
-  const prProvider = createGitHubGhProvider();
-  prLauncher = createPrLauncher();
-
-  registerIpcHandlers(engine, browser, projectRegistry, prProvider, prLauncher);
+  registerIpcHandlers(engine, browser, projectRegistry, prProvider, prLauncher, launchTracker);
 
   const requestedPort = parsePositiveInt(process.env.GLASSBOX_BRIDGE_PORT, 0);
   bridgeServer = createBridgeServer({
@@ -334,6 +338,7 @@ function registerIpcHandlers(
   projectRegistry: ProjectRegistry,
   prProvider: RemotePrProvider,
   launcher: PrLauncher,
+  launchTracker: LaunchSessionTracker,
 ): void {
   unregisterIpcHandlers();
   ipcMain.handle('glassbox:get-active-session', () => engine.getActiveSession());
@@ -411,9 +416,9 @@ function registerIpcHandlers(
   );
   ipcMain.handle('glassbox:end-session', async (_e, sessionId: string) => {
     const state = await engine.endSession(sessionId);
-    const activeLaunch = launcher.getActiveLaunch();
-    if (activeLaunch) {
-      await launcher.stopLaunchedProcesses(activeLaunch.launchId).catch(() => undefined);
+    const associatedLaunchId = launchTracker.consumeSessionLaunch(sessionId);
+    if (associatedLaunchId) {
+      await launcher.stopLaunchedProcesses(associatedLaunchId).catch(() => undefined);
     }
     return state;
   });
@@ -454,13 +459,18 @@ function registerIpcHandlers(
       if (!project) {
         throw new Error(`Project "${safeProjectId}" was not found.`);
       }
-      return launcher.launchPullRequest({ project, pr: safePr });
+      const previousActiveSessionId = engine.getActiveSession()?.sessionId ?? null;
+      const launched = await launcher.launchPullRequest({ project, pr: safePr });
+      launchTracker.onLaunchStarted(launched.launchId, previousActiveSessionId);
+      return launched;
     },
   );
   ipcMain.handle('glassbox:get-active-pr-launch', () => launcher.getActiveLaunch());
-  ipcMain.handle('glassbox:cleanup-pr-worktree', (_e, launchId: unknown) =>
-    launcher.cleanupWorktree(NonEmptyIdSchema.parse(launchId)),
-  );
+  ipcMain.handle('glassbox:cleanup-pr-worktree', (_e, launchId: unknown) => {
+    const safeLaunchId = NonEmptyIdSchema.parse(launchId);
+    launchTracker.onLaunchCleaned(safeLaunchId);
+    return launcher.cleanupWorktree(safeLaunchId);
+  });
 
   ipcMain.handle('glassbox:fetch-link-preview', (_e, url: string) => fetchLinkPreview(url));
   ipcMain.handle('glassbox:open-external-url', async (_e, rawUrl: string) => {
