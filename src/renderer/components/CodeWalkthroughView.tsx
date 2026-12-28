@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { buildDiagramLayout } from '../../core/diagram.js';
 import type { CodeWalkthroughTag, WalkthroughSessionState } from '../../core/types.js';
 import { useI18n } from '../i18n/context.js';
@@ -153,6 +153,11 @@ export function CodeWalkthroughView({
   );
   const [draggingDrawerWidth, setDraggingDrawerWidth] = useState(false);
   const [draggingDiagramSplit, setDraggingDiagramSplit] = useState(false);
+  const [measuredDrawerHeight, setMeasuredDrawerHeight] = useState<number | undefined>(undefined);
+  const [, setViewportSize] = useState(() => ({
+    width: typeof window !== 'undefined' ? window.innerWidth : 1280,
+    height: typeof window !== 'undefined' ? window.innerHeight : 800,
+  }));
   const prefillSeqRef = useRef(0);
   const drawerRef = useRef<HTMLElement | null>(null);
   const dragCleanupRef = useRef<(() => void) | null>(null);
@@ -170,7 +175,10 @@ export function CodeWalkthroughView({
   };
 
   const updateDiagramHeight = (nextHeight: number) => {
-    const clamped = clampDiagramHeight(nextHeight, drawerRef.current?.clientHeight);
+    const clamped = clampDiagramHeight(
+      nextHeight,
+      drawerRef.current?.clientHeight ?? measuredDrawerHeight,
+    );
     setDiagramHeight(clamped);
     saveStoredDimension(DRAWER_DIAGRAM_HEIGHT_STORAGE_KEY, clamped);
   };
@@ -229,6 +237,41 @@ export function CodeWalkthroughView({
     () => (effectiveDiagram ? buildDiagramLayout(effectiveDiagram, activeStop?.activePath) : null),
     [effectiveDiagram, activeStop?.activePath],
   );
+  const hasDiagram = Boolean(diagramLayout);
+  const hasWalkthrough = Boolean(cw);
+
+  useLayoutEffect(() => {
+    const syncDrawerHeight = () => {
+      const nextHeight = drawerRef.current?.clientHeight;
+      setMeasuredDrawerHeight((prev) => (prev === nextHeight ? prev : nextHeight));
+    };
+
+    syncDrawerHeight();
+
+    if (!rightDrawerOpen || !drawerRef.current || typeof ResizeObserver === 'undefined') {
+      return;
+    }
+
+    const observer = new ResizeObserver(() => {
+      syncDrawerHeight();
+    });
+    observer.observe(drawerRef.current);
+    return () => observer.disconnect();
+  }, [rightDrawerOpen, hasDiagram, hasWalkthrough]);
+
+  useEffect(() => {
+    const handleWindowResize = () => {
+      setViewportSize({
+        width: window.innerWidth,
+        height: window.innerHeight,
+      });
+      const nextHeight = drawerRef.current?.clientHeight;
+      setMeasuredDrawerHeight((prev) => (prev === nextHeight ? prev : nextHeight));
+    };
+
+    window.addEventListener('resize', handleWindowResize);
+    return () => window.removeEventListener('resize', handleWindowResize);
+  }, []);
 
   const keyHandlerRef = useRef<(event: KeyboardEvent) => void>(() => undefined);
   keyHandlerRef.current = (event: KeyboardEvent) => {
@@ -329,7 +372,12 @@ export function CodeWalkthroughView({
   const hasGitDiffSource = cw.stops.some((stop) =>
     stop.hunks.some((hunk) => hunk.source === 'git-diff'),
   );
-  const isInlineOnlyMode = !cw.plan.repoPath && !hasGitDiffSource;
+  const isInlineOnlyMode = !cw.plan.repoPath && !hasGitDiffSource && cw.uncoveredFiles.length === 0;
+  const maxDrawerWidth = getMaxDrawerWidth();
+  const effectiveDrawerWidth = clampDrawerWidth(drawerWidth);
+  const activeDrawerHeight = measuredDrawerHeight ?? drawerRef.current?.clientHeight;
+  const maxDiagramHeight = getMaxDiagramHeight(activeDrawerHeight);
+  const effectiveDiagramHeight = clampDiagramHeight(diagramHeight, activeDrawerHeight);
 
   return (
     <div className="gb-cw-shell" style={syntaxCssVars}>
@@ -651,7 +699,7 @@ export function CodeWalkthroughView({
         <aside
           ref={drawerRef}
           className="gb-cw-drawer"
-          style={{ width: `${drawerWidth}px` }}
+          style={{ width: `${effectiveDrawerWidth}px` }}
           aria-label={t.codeWalkthrough.drawerAriaLabel}
         >
           <div
@@ -660,8 +708,8 @@ export function CodeWalkthroughView({
             aria-orientation="vertical"
             aria-label={t.codeWalkthrough.resizeDrawerAriaLabel}
             aria-valuemin={MIN_DRAWER_WIDTH}
-            aria-valuemax={getMaxDrawerWidth()}
-            aria-valuenow={drawerWidth}
+            aria-valuemax={maxDrawerWidth}
+            aria-valuenow={effectiveDrawerWidth}
             title={t.codeWalkthrough.resizeDrawerTitle}
             className={`gb-divider gb-cw-drawer-resizer ${
               draggingDrawerWidth ? 'gb-divider--dragging' : ''
@@ -670,7 +718,7 @@ export function CodeWalkthroughView({
               e.preventDefault();
               dragCleanupRef.current?.();
               const startX = e.clientX;
-              const startWidth = drawerWidth;
+              const startWidth = effectiveDrawerWidth;
               setDraggingDrawerWidth(true);
               const onMove = (moveEvent: MouseEvent) => {
                 const deltaX = startX - moveEvent.clientX;
@@ -690,11 +738,11 @@ export function CodeWalkthroughView({
               if (e.key === 'ArrowLeft') {
                 e.preventDefault();
                 e.stopPropagation();
-                updateDrawerWidth(drawerWidth + RESIZE_STEP_PX);
+                updateDrawerWidth(effectiveDrawerWidth + RESIZE_STEP_PX);
               } else if (e.key === 'ArrowRight') {
                 e.preventDefault();
                 e.stopPropagation();
-                updateDrawerWidth(drawerWidth - RESIZE_STEP_PX);
+                updateDrawerWidth(effectiveDrawerWidth - RESIZE_STEP_PX);
               }
             }}
           />
@@ -715,7 +763,7 @@ export function CodeWalkthroughView({
             <>
               <div
                 className="gb-cw-drawer-diagram"
-                style={{ height: `${diagramHeight}px` }}
+                style={{ height: `${effectiveDiagramHeight}px` }}
               >
                 <FlowDiagram
                   layout={diagramLayout}
@@ -729,8 +777,8 @@ export function CodeWalkthroughView({
                 aria-orientation="horizontal"
                 aria-label={t.codeWalkthrough.resizeDrawerChatAriaLabel}
                 aria-valuemin={MIN_DIAGRAM_HEIGHT}
-                aria-valuemax={getMaxDiagramHeight(drawerRef.current?.clientHeight)}
-                aria-valuenow={diagramHeight}
+                aria-valuemax={maxDiagramHeight}
+                aria-valuenow={effectiveDiagramHeight}
                 title={t.codeWalkthrough.resizeDrawerChatTitle}
                 className={`gb-divider-horizontal ${
                   draggingDiagramSplit ? 'gb-divider-horizontal--dragging' : ''
@@ -739,7 +787,7 @@ export function CodeWalkthroughView({
                   e.preventDefault();
                   dragCleanupRef.current?.();
                   const startY = e.clientY;
-                  const startHeight = diagramHeight;
+                  const startHeight = effectiveDiagramHeight;
                   setDraggingDiagramSplit(true);
                   const onMove = (moveEvent: MouseEvent) => {
                     const deltaY = moveEvent.clientY - startY;
@@ -759,11 +807,11 @@ export function CodeWalkthroughView({
                   if (e.key === 'ArrowDown') {
                     e.preventDefault();
                     e.stopPropagation();
-                    updateDiagramHeight(diagramHeight + RESIZE_STEP_PX);
+                    updateDiagramHeight(effectiveDiagramHeight + RESIZE_STEP_PX);
                   } else if (e.key === 'ArrowUp') {
                     e.preventDefault();
                     e.stopPropagation();
-                    updateDiagramHeight(diagramHeight - RESIZE_STEP_PX);
+                    updateDiagramHeight(effectiveDiagramHeight - RESIZE_STEP_PX);
                   }
                 }}
               />
