@@ -33,3 +33,4 @@ export {
   type TrackpadSwipeTrackerOptions,
   type TrackpadWheelSample,
 } from './navigation-gestures.js';
+export * from './voice.js';

@@ -88,6 +88,7 @@ const ClearErrorBodySchema = z
 
 const ReplyBodySchema = z.object({
   text: z.string().min(1),
+  narration: z.string().trim().min(1).optional(),
 });
 
 const AwaitBodySchema = z
@@ -345,7 +346,7 @@ export function createBridgeServer(deps: BridgeServerDeps): BridgeServer {
 
       if (method === 'POST' && subroute === 'reply') {
         const body = ReplyBodySchema.parse(await readJsonBody(req));
-        sendJson(res, 200, deps.engine.postAgentReply(sessionId, body.text));
+        sendJson(res, 200, deps.engine.postAgentReply(sessionId, body.text, body.narration));
         return;
       }
 

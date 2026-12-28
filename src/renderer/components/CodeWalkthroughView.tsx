@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { buildDiagramLayout } from '../../core/diagram.js';
 import type { CodeWalkthroughTag, WalkthroughSessionState } from '../../core/types.js';
 import { useI18n } from '../i18n/context.js';
@@ -29,6 +29,8 @@ export interface CodeWalkthroughViewProps {
   onSendMessage: (text: string) => void;
   onJumpToLiveStep?: (stepId: string) => void;
   onLinkClick?: (url: string, label: string) => void;
+  voiceControls?: ReactNode;
+  onInterruptVoice?: () => void;
 }
 
 const TAG_CLASSES: Record<CodeWalkthroughTag, string | null> = {
@@ -62,6 +64,8 @@ export function CodeWalkthroughView({
   onSendMessage,
   onJumpToLiveStep,
   onLinkClick,
+  voiceControls,
+  onInterruptVoice,
 }: CodeWalkthroughViewProps) {
   const { t } = useI18n();
   const cw = session.codeWalkthrough;
@@ -139,11 +143,13 @@ export function CodeWalkthroughView({
     if (event.key === 'j' || event.key === 'ArrowRight') {
       if (!viewingUncovered && selectedIndex < stops.length - 1) {
         event.preventDefault();
+        onInterruptVoice?.();
         onSelectStop(selectedIndex + 1);
       }
     } else if (event.key === 'k' || event.key === 'ArrowLeft') {
       if (!viewingUncovered && selectedIndex > 0) {
         event.preventDefault();
+        onInterruptVoice?.();
         onSelectStop(selectedIndex - 1);
       }
     } else if (event.key === 'r') {
@@ -198,6 +204,7 @@ export function CodeWalkthroughView({
   };
 
   const handleAskAboutHunk = (info: DiffAskTarget) => {
+    onInterruptVoice?.();
     let promptText: string;
     if (info.isLineSelection && info.startLine !== undefined) {
       const lineRef =
@@ -282,6 +289,7 @@ export function CodeWalkthroughView({
                     className="gb-cw-stop-btn"
                     aria-current={isSelected ? 'step' : undefined}
                     onClick={() => {
+                      onInterruptVoice?.();
                       setViewingUncovered(false);
                       onSelectStop(index);
                     }}
@@ -318,7 +326,10 @@ export function CodeWalkthroughView({
                 className={`gb-cw-uncovered-btn ${
                   viewingUncovered ? 'gb-cw-uncovered-btn--active' : ''
                 }`}
-                onClick={() => setViewingUncovered(true)}
+                onClick={() => {
+                  onInterruptVoice?.();
+                  setViewingUncovered(true);
+                }}
               >
                 <span>{t.codeWalkthrough.otherMechanicalChanges}</span>
                 <span className="gb-count-badge">{cw.uncoveredFiles.length}</span>
@@ -356,6 +367,7 @@ export function CodeWalkthroughView({
               </div>
 
               <div className="gb-cw-stage-controls">
+                {voiceControls}
                 <div className="gb-segmented" role="group" aria-label={t.codeWalkthrough.diffLayoutAriaLabel}>
                   <button
                     type="button"
@@ -411,7 +423,10 @@ export function CodeWalkthroughView({
                     mode={diffMode}
                     {...(idx === 0 ? { dataTour: 'code-diff-stage' } : {})}
                     selectionActive={activeSelectionCardKey === cardKey}
-                    onSelectionStart={() => setActiveSelectionCardKey(cardKey)}
+                    onSelectionStart={() => {
+                      onInterruptVoice?.();
+                      setActiveSelectionCardKey(cardKey);
+                    }}
                     onAskAboutHunk={handleAskAboutHunk}
                   />
                 );
@@ -433,11 +448,15 @@ export function CodeWalkthroughView({
               </div>
 
               <div className="gb-cw-stage-controls">
+                {voiceControls}
                 {hasLinkedLiveStep && activeStop.linkedStepId ? (
                   <button
                     type="button"
                     className="gb-btn gb-btn--sm gb-btn--primary"
-                    onClick={() => onJumpToLiveStep?.(activeStop.linkedStepId!)}
+                    onClick={() => {
+                      onInterruptVoice?.();
+                      onJumpToLiveStep?.(activeStop.linkedStepId!);
+                    }}
                   >
                     {t.codeWalkthrough.jumpToLiveStepButton}
                   </button>
@@ -516,7 +535,10 @@ export function CodeWalkthroughView({
                     mode={diffMode}
                     {...(idx === 0 ? { dataTour: 'code-diff-stage' } : {})}
                     selectionActive={activeSelectionCardKey === cardKey}
-                    onSelectionStart={() => setActiveSelectionCardKey(cardKey)}
+                    onSelectionStart={() => {
+                      onInterruptVoice?.();
+                      setActiveSelectionCardKey(cardKey);
+                    }}
                     onAskAboutHunk={handleAskAboutHunk}
                   />
                 );

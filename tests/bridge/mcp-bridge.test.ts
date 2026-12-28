@@ -991,4 +991,65 @@ describe('mcp-server end-to-end over InMemoryTransport + localhost HTTP bridge',
       rmSync(fakeX11Dir, { recursive: true, force: true });
     }
   });
+
+  it('passes optional narration through walkthrough_create, code_walkthrough_create, and walkthrough_reply', async () => {
+    const { client, engine } = await setupHarness();
+
+    const planWithNarration = makePlan({
+      steps: [
+        {
+          id: 'step-open',
+          title: 'Open home',
+          headline: 'Load storefront',
+          narration: 'Let us start on the storefront home page.',
+          action: { type: 'goto', url: '/' },
+        },
+      ],
+    });
+
+    const createRes = await client.callTool({
+      name: 'walkthrough_create',
+      arguments: { ...planWithNarration },
+    });
+    const { sessionId } = parseToolJson<{ sessionId: string }>(
+      createRes as { content: Array<{ type: string; text?: string }> },
+    );
+    expect(engine.getState(sessionId).steps[0]?.spec.narration).toBe(
+      'Let us start on the storefront home page.',
+    );
+
+    await client.callTool({
+      name: 'code_walkthrough_create',
+      arguments: {
+        sessionId,
+        title: 'Code Review',
+        stops: [
+          {
+            id: 'cw-narration',
+            title: 'Check validation',
+            summary: 'Validates `promoCode`',
+            narration: 'Here we validate the promo code on the server.',
+            hunks: [{ file: 'src/promo.ts', inlineDiff: '+validate();' }],
+          },
+        ],
+      },
+    });
+    expect(engine.getState(sessionId).codeWalkthrough?.stops[0]?.narration).toBe(
+      'Here we validate the promo code on the server.',
+    );
+
+    await client.callTool({
+      name: 'walkthrough_reply',
+      arguments: {
+        sessionId,
+        message: 'Check `POST /api/promo` for details.',
+        narration: 'Take a look at the promo endpoint for details.',
+      },
+    });
+    expect(engine.getState(sessionId).chat.at(-1)).toMatchObject({
+      sender: 'agent',
+      text: 'Check `POST /api/promo` for details.',
+      narration: 'Take a look at the promo endpoint for details.',
+    });
+  });
 });

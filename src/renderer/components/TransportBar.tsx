@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import type { WalkthroughSessionState } from '../../core/types.js';
 import { useI18n } from '../i18n/context.js';
 
@@ -8,6 +8,7 @@ export interface TransportBarProps {
   onReturnToLive: () => void;
   onRunNextStep: () => void;
   onReplayFromStart: () => void;
+  voiceControls?: ReactNode;
 }
 
 export function TransportBar({
@@ -16,6 +17,7 @@ export function TransportBar({
   onReturnToLive,
   onRunNextStep,
   onReplayFromStart,
+  voiceControls,
 }: TransportBarProps) {
   const { t } = useI18n();
   const isRunning = session.steps.some((step) => step.status === 'running');
@@ -92,6 +94,7 @@ export function TransportBar({
       </div>
 
       <div className="gb-transport-actions">
+        {voiceControls}
         <button
           type="button"
           className="gb-btn gb-btn--sm gb-btn--primary"

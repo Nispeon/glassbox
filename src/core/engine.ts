@@ -73,7 +73,7 @@ export interface WalkthroughEngine {
   postUserMessage(sessionId: string, text: string): ChatMessage;
   sendStepErrorToAgent(sessionId: string, stepIndex: number): Promise<ChatMessage>;
   clearStepError(sessionId: string, stepIndex?: number): WalkthroughSessionState;
-  postAgentReply(sessionId: string, text: string): ChatMessage;
+  postAgentReply(sessionId: string, text: string, narration?: string): ChatMessage;
   awaitUserEvent(sessionId: string, opts?: AwaitUserEventOptions): Promise<UserEventResult>;
   endSession(sessionId: string): WalkthroughSessionState;
   getState(sessionId: string): WalkthroughSessionState;
@@ -1007,13 +1007,15 @@ export function createWalkthroughEngine(deps: WalkthroughEngineDeps): Walkthroug
       return structuredClone(record.state);
     },
 
-    postAgentReply(sessionId: string, text: string): ChatMessage {
+    postAgentReply(sessionId: string, text: string, narration?: string): ChatMessage {
       const record = requireRecord(sessionId);
       const now = clock.now();
+      const trimmedNarration = narration?.trim();
       const message: ChatMessage = {
         id: randomUUID(),
         sender: 'agent',
         text,
+        ...(trimmedNarration ? { narration: trimmedNarration } : {}),
         stepIndex: record.state.currentStepIndex,
         timestamp: now,
       };

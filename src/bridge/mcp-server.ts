@@ -389,17 +389,31 @@ export function createGlassboxMcpServer(deps: GlassboxMcpServerDeps): McpServer 
     'walkthrough_reply',
     {
       description:
-        'Post an agent reply message into the walkthrough chat panel. Agent Chat renders Markdown (fenced code blocks, inline code, bullet/ordered lists, headings, blockquotes, bold/italic, and links), so format technical answers cleanly.',
+        'Post an agent reply message into the walkthrough chat panel. Agent Chat renders Markdown (fenced code blocks, inline code, bullet/ordered lists, headings, blockquotes, bold/italic, and links), so format technical answers cleanly. Optionally pass a short spoken `narration` string for voice playback.',
       inputSchema: {
         sessionId: z.string().min(1).optional(),
         message: z.string().min(1),
+        narration: z
+          .string()
+          .trim()
+          .min(1)
+          .optional()
+          .describe(
+            'Optional concise, natural spoken script for voice playback (no raw file paths, JSON dumps, or code symbols).',
+          ),
       },
     },
-    async ({ sessionId, message }) => {
+    async ({ sessionId, message, narration }) => {
       const targetId = await resolveSessionId(sessionId);
       const chatMessage = await bridgeJson<ChatMessage>(
         `/sessions/${encodeURIComponent(targetId)}/reply`,
-        { method: 'POST', body: { text: message } },
+        {
+          method: 'POST',
+          body: {
+            text: message,
+            ...(narration !== undefined ? { narration } : {}),
+          },
+        },
       );
       return jsonToolResult({ ok: true, message: chatMessage });
     },

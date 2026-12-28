@@ -1,10 +1,29 @@
 import type { BrowserNavigationState } from '../core/navigation-gestures.js';
 import type { ChatMessage, WalkthroughSessionState } from '../core/types.js';
+import type {
+  VoiceLocale,
+  VoiceRuntimeStatus,
+  VoiceSynthesisRequest,
+  VoiceSynthesisResult,
+  VoiceTranscriptionRequest,
+  VoiceTranscriptionResult,
+  VoiceUpdateConfigInput,
+} from '../core/voice.js';
 import type { LinkPreviewData } from '../main/link-preview.js';
 
 export type { LinkPreviewData };
 
 export type { BrowserNavigationState };
+
+export type {
+  VoiceLocale,
+  VoiceRuntimeStatus,
+  VoiceSynthesisRequest,
+  VoiceSynthesisResult,
+  VoiceTranscriptionRequest,
+  VoiceTranscriptionResult,
+  VoiceUpdateConfigInput,
+};
 
 export interface BrowserViewportBounds {
   x: number;
@@ -53,6 +72,12 @@ export interface GlassboxApi {
   browserGoBack?(): Promise<void>;
   browserGoForward?(): Promise<void>;
   browserReload?(): Promise<void>;
+  getVoiceStatus?(opts?: { probeProviders?: boolean }): Promise<VoiceRuntimeStatus>;
+  updateVoiceConfig?(patch: VoiceUpdateConfigInput): Promise<VoiceRuntimeStatus>;
+  synthesizeSpeech?(req: VoiceSynthesisRequest): Promise<VoiceSynthesisResult>;
+  transcribeSpeech?(req: VoiceTranscriptionRequest): Promise<VoiceTranscriptionResult>;
+  installLocalVoice?(locale: VoiceLocale): Promise<VoiceRuntimeStatus>;
+  uninstallLocalVoices?(): Promise<VoiceRuntimeStatus>;
 }
 
 declare global {

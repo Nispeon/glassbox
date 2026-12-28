@@ -8,6 +8,17 @@ import type {
   UserEventContext,
   WalkthroughSessionState,
 } from '../core/types.js';
+import {
+  applyVoiceConfigUpdate,
+  DEFAULT_VOICE_CONFIG,
+  toVoicePublicConfig,
+  VoiceConfigSchema,
+  type VoiceConfig,
+  type VoiceLocale,
+  type VoiceOption,
+  type VoiceRuntimeStatus,
+  type VoiceUpdateConfigInput,
+} from '../core/voice.js';
 import type {
   BrowserNavigationState,
   CodeWalkthroughExportFormat,
@@ -97,6 +108,94 @@ function triggerBrowserDownload(filename: string, content: string, mimeType: str
   }
 }
 
+const WEB_DEMO_VOICE_STORAGE_KEY = 'glassbox-web-demo-voice-config-v1';
+
+const WEB_DEMO_VOICES: VoiceOption[] = [
+  {
+    id: 'web-speech-en',
+    label: 'System Speech (English)',
+    locale: 'en',
+    provider: 'web-speech',
+  },
+  {
+    id: 'web-speech-fr',
+    label: 'System Speech (Français)',
+    locale: 'fr',
+    provider: 'web-speech',
+  },
+  {
+    id: 'web-speech-es',
+    label: 'System Speech (Español)',
+    locale: 'es',
+    provider: 'web-speech',
+  },
+];
+
+function createWebDemoDefaultVoiceConfig(): VoiceConfig {
+  return {
+    ...DEFAULT_VOICE_CONFIG,
+    provider: 'web-speech',
+    voiceByLocale: { ...DEFAULT_VOICE_CONFIG.voiceByLocale },
+  };
+}
+
+function loadWebDemoVoiceConfig(): VoiceConfig {
+  const fallback = createWebDemoDefaultVoiceConfig();
+  if (typeof localStorage === 'undefined') {
+    return fallback;
+  }
+  try {
+    const raw = localStorage.getItem(WEB_DEMO_VOICE_STORAGE_KEY);
+    if (!raw) return fallback;
+    const parsed: unknown = JSON.parse(raw);
+    const result = VoiceConfigSchema.safeParse(parsed);
+    if (!result.success) return fallback;
+    return {
+      ...result.data,
+      provider: 'web-speech',
+      openAiApiKey: undefined,
+      elevenLabsApiKey: undefined,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+function saveWebDemoVoiceConfig(config: VoiceConfig): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(WEB_DEMO_VOICE_STORAGE_KEY, JSON.stringify(toVoicePublicConfig(config)));
+  } catch {
+    // Ignore storage quota or private browsing errors.
+  }
+}
+
+function buildWebDemoVoiceStatus(config: VoiceConfig): VoiceRuntimeStatus {
+  return {
+    isDesktop: false,
+    config: toVoicePublicConfig(config),
+    providers: {
+      'local-neural': {
+        available: false,
+        reason: 'Local neural voices are only available in the Glassbox desktop app.',
+        installedLocales: [],
+        hasPiperBinary: false,
+        hasWhisperBinary: false,
+        hasLocalEndpoint: false,
+        hasCachedLocalFiles: false,
+      },
+      'cloud-byok': {
+        available: false,
+        reason: 'Cloud BYOK API keys are only available in the Glassbox desktop app.',
+      },
+      'web-speech': {
+        available: true,
+      },
+    },
+    voices: WEB_DEMO_VOICES,
+  };
+}
+
 /**
  * Creates a full in-browser GlassboxApi backed by the real WalkthroughEngine and
  * IframeBrowserDriver running the Acme Cloud Express Checkout live + code walkthrough.
@@ -104,6 +203,7 @@ function triggerBrowserDownload(filename: string, content: string, mimeType: str
 export function createWebDemoApi(opts: WebDemoApiOptions): WebDemoApi {
   const baseUrl = (opts.baseUrl ?? DEMO_BASE_URL).replace(/\/+$/, '');
   const replyDelayMs = opts.replyDelayMs ?? 280;
+  let webDemoVoiceConfig = loadWebDemoVoiceConfig();
 
   const navListeners = new Set<(state: BrowserNavigationState) => void>();
   let navHistory: string[] = [];
@@ -461,6 +561,46 @@ export function createWebDemoApi(opts: WebDemoApiOptions): WebDemoApi {
         navIsLoading = false;
         emitNavState();
       }
+    },
+
+    async getVoiceStatus(_opts?: { probeProviders?: boolean }): Promise<VoiceRuntimeStatus> {
+      return buildWebDemoVoiceStatus(webDemoVoiceConfig);
+    },
+
+    async updateVoiceConfig(patch: VoiceUpdateConfigInput): Promise<VoiceRuntimeStatus> {
+      const updated = applyVoiceConfigUpdate(webDemoVoiceConfig, patch);
+      webDemoVoiceConfig = {
+        ...updated,
+        provider: 'web-speech',
+        openAiApiKey: undefined,
+        elevenLabsApiKey: undefined,
+      };
+      saveWebDemoVoiceConfig(webDemoVoiceConfig);
+      return buildWebDemoVoiceStatus(webDemoVoiceConfig);
+    },
+
+    async synthesizeSpeech(): Promise<never> {
+      throw new Error(
+        'Server-side speech synthesis requires the Glassbox desktop app; the browser demo uses Web Speech.',
+      );
+    },
+
+    async transcribeSpeech(): Promise<never> {
+      throw new Error(
+        'Server-side speech transcription requires the Glassbox desktop app.',
+      );
+    },
+
+    async installLocalVoice(_locale: VoiceLocale): Promise<never> {
+      throw new Error(
+        'Installing local Piper voice models requires the Glassbox desktop app.',
+      );
+    },
+
+    async uninstallLocalVoices(): Promise<never> {
+      throw new Error(
+        'Removing local Piper voice files requires the Glassbox desktop app.',
+      );
     },
   };
 }

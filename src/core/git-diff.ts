@@ -514,6 +514,7 @@ export function resolveCodeWalkthroughDiff(
       title: stop.title,
       tag: stop.tag ?? 'normal',
       summary: stop.summary,
+      ...(stop.narration !== undefined ? { narration: stop.narration } : {}),
       ...(stop.observations !== undefined ? { observations: stop.observations } : {}),
       ...(stop.linkedStepId !== undefined ? { linkedStepId: stop.linkedStepId } : {}),
       ...(stop.activePath !== undefined ? { activePath: structuredClone(stop.activePath) } : {}),
