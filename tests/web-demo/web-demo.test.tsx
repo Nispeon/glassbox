@@ -397,5 +397,23 @@ describe('GitHub Pages Web Demo', () => {
     });
     expect(htmlLines.lines[2]).toContain('<form id="promo-form"');
     expect(htmlLines.totalLines).toBeGreaterThan(600);
+
+    await expect(
+      api.readCodeFileLines!({
+        sessionId: demoSession.sessionId,
+        file: 'constructor',
+        startLine: 1,
+        endLine: 5,
+      }),
+    ).rejects.toThrow(/demo source file not available/i);
+
+    await expect(
+      api.readCodeFileLines!({
+        sessionId: demoSession.sessionId,
+        file: 'toString',
+        startLine: 1,
+        endLine: 5,
+      }),
+    ).rejects.toThrow(/demo source file not available/i);
   });
 });

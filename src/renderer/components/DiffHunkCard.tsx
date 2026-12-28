@@ -49,6 +49,7 @@ export interface DiffHunkCardProps {
   endLine?: number;
   note?: string;
   hunks: ParsedDiffHunk[];
+  fileHunks?: ParsedDiffHunk[];
   source?: 'git-diff' | 'inline' | 'missing';
   mode: 'split' | 'unified';
   dataTour?: string;
@@ -219,6 +220,7 @@ export function DiffHunkCard({
   endLine,
   note,
   hunks,
+  fileHunks,
   source,
   mode,
   dataTour,
@@ -252,12 +254,16 @@ export function DiffHunkCard({
     () => expandedHunks.map((hunk) => tokenizeHunk(hunk, language)),
     [expandedHunks, language],
   );
-  const hunksKey = hunks
-    .map(
-      (h) =>
-        `${h.header}:${h.lines.length}:${h.lines.map((l) => `${l.type}${l.content}`).join('\n')}`,
-    )
-    .join('|');
+  const hunksKey = useMemo(
+    () =>
+      hunks
+        .map(
+          (h) =>
+            `${h.header}:${h.lines.length}:${h.lines.map((l) => `${l.type}${l.content}`).join('\n')}`,
+        )
+        .join('|'),
+    [hunks],
+  );
   const lineRange =
     startLine !== undefined || endLine !== undefined
       ? `L${startLine ?? 1}–${endLine ?? t.diffCard.endKeyword}`
@@ -496,6 +502,7 @@ export function DiffHunkCard({
             startLine: result.startLine,
             lines: result.lines,
             fileStatus: status,
+            ...(fileHunks ? { fileHunks } : {}),
           }),
         );
         setHasExpanded(true);

@@ -164,6 +164,26 @@ describe('diff-context pure helpers', () => {
       startLine: 50,
       endLine: 69,
     });
+
+    const hugeTop = {
+      kind: 'top' as const,
+      hunkIndex: 0,
+      startLine: 1,
+      endLine: 720,
+      hiddenCount: 720,
+    };
+    expect(computeExpandRequestRange(hugeTop, 'all')).toEqual({
+      startLine: 720 - MAX_EXPAND_ALL_LINES + 1,
+      endLine: 720,
+    });
+    expect(computeExpandRequestRange(hugeTop, 'up', 9999)).toEqual({
+      startLine: 720 - MAX_EXPAND_ALL_LINES + 1,
+      endLine: 720,
+    });
+    expect(computeExpandRequestRange(hugeBetween, 'down', 9999)).toEqual({
+      startLine: 100,
+      endLine: 100 + MAX_EXPAND_ALL_LINES - 1,
+    });
   });
 
   it('merges top, between, and bottom context lines and automatically merges adjacent hunks when gap reaches 0', () => {
@@ -460,5 +480,243 @@ describe('diff-context pure helpers', () => {
     expect(() => sliceTextLines('a\nb', 0, 2)).toThrow(/startLine/i);
     expect(() => sliceTextLines('a\nb', 3, 2)).toThrow(/endLine/i);
     expect(() => sliceTextLines('a\nb', 1, MAX_EXPAND_ALL_LINES + 1)).toThrow(/exceeds maximum/i);
+  });
+
+  it('preserves other hunks add/del lines, trailing deletions, and shifted oldLine numbers when expanding a partial-file card', () => {
+    // Full file diff has 2 hunks:
+    // Hunk 0 (lines 5..9 new): 2 dels, 3 adds (net +1 shift after line 9), including trailing del after line 9
+    // Hunk 1 (lines 20..22 new): 1 add (net +2 shift after line 22)
+    const fileHunks: ParsedDiffHunk[] = [
+      {
+        header: '@@ -5,4 +5,5 @@',
+        oldStart: 5,
+        oldLines: 4,
+        newStart: 5,
+        newLines: 5,
+        lines: [
+          { type: 'context', content: 'line 5', oldLine: 5, newLine: 5 },
+          { type: 'del', content: 'old 6', oldLine: 6 },
+          { type: 'add', content: 'new 6', newLine: 6 },
+          { type: 'add', content: 'new 7', newLine: 7 },
+          { type: 'add', content: 'new 8', newLine: 8 },
+          { type: 'context', content: 'line 9', oldLine: 7, newLine: 9 },
+          { type: 'del', content: 'trailing old 8', oldLine: 8 },
+        ],
+      },
+      {
+        header: '@@ -19,2 +20,3 @@',
+        oldStart: 19,
+        oldLines: 2,
+        newStart: 20,
+        newLines: 3,
+        lines: [
+          { type: 'context', content: 'line 20', oldLine: 19, newLine: 20 },
+          { type: 'add', content: 'added 21', newLine: 21 },
+          { type: 'context', content: 'line 22', oldLine: 20, newLine: 22 },
+        ],
+      },
+    ];
+
+    // Stop card only shows Hunk 1 (lines 20..22). Expanding UP across Hunk 0 (1..19):
+    const stopCardOnlyHunk1: ParsedDiffHunk[] = [structuredClone(fileHunks[1]!)];
+    const newFileLines = Array.from({ length: 22 }, (_, i) => `line ${i + 1}`);
+    newFileLines[5] = 'new 6';
+    newFileLines[6] = 'new 7';
+    newFileLines[7] = 'new 8';
+    newFileLines[20] = 'added 21';
+
+    // Multi-step upward expansion: first cross lines 9..19 (partially entering Hunk 0), then 1..8
+    const step1 = mergeExpandedContextLines(stopCardOnlyHunk1, {
+      gapKind: 'top',
+      hunkIndex: 0,
+      direction: 'up',
+      startLine: 9,
+      lines: newFileLines.slice(8, 19),
+      fileStatus: 'modified',
+      fileHunks,
+    });
+    expect(step1).toHaveLength(1);
+    expect(step1[0]!.lines).toContainEqual({
+      type: 'del',
+      content: 'trailing old 8',
+      oldLine: 8,
+    });
+    expect(step1[0]!.lines.find((l) => l.newLine === 10)).toEqual({
+      type: 'context',
+      content: 'line 10',
+      oldLine: 9,
+      newLine: 10,
+    });
+
+    const step2 = mergeExpandedContextLines(step1, {
+      gapKind: 'top',
+      hunkIndex: 0,
+      direction: 'up',
+      startLine: 1,
+      lines: newFileLines.slice(0, 8),
+      fileStatus: 'modified',
+      fileHunks,
+    });
+    expect(step2[0]!.lines.filter((l) => l.type === 'del' && l.oldLine === 8)).toHaveLength(1);
+    expect(step2[0]!.lines.find((l) => l.newLine === 4)).toEqual({
+      type: 'context',
+      content: 'line 4',
+      oldLine: 4,
+      newLine: 4,
+    });
+    expect(step2[0]!.lines).toContainEqual({ type: 'del', content: 'old 6', oldLine: 6 });
+    expect(step2[0]!.lines).toContainEqual({ type: 'add', content: 'new 6', newLine: 6 });
+    expect(step2[0]!.lines).toContainEqual({ type: 'add', content: 'new 7', newLine: 7 });
+    expect(step2[0]!.lines).toContainEqual({ type: 'add', content: 'new 8', newLine: 8 });
+
+    // Expanding DOWN from Hunk 0 (lines 5..9) across Hunk 1 (lines 20..22):
+    const stopCardOnlyHunk0: ParsedDiffHunk[] = [structuredClone(fileHunks[0]!)];
+    const downAcross = mergeExpandedContextLines(stopCardOnlyHunk0, {
+      gapKind: 'bottom',
+      hunkIndex: 0,
+      direction: 'down',
+      startLine: 10,
+      lines: newFileLines.slice(9, 22),
+      fileStatus: 'modified',
+      fileHunks,
+    });
+    expect(downAcross[0]!.lines.find((l) => l.newLine === 21)).toEqual({
+      type: 'add',
+      content: 'added 21',
+      newLine: 21,
+    });
+    expect(downAcross[0]!.lines.find((l) => l.newLine === 22)).toEqual({
+      type: 'context',
+      content: 'line 22',
+      oldLine: 20,
+      newLine: 22,
+    });
+  });
+
+  it('crosses pure-deletion and added-file hunks accurately without duplicating deletions', () => {
+    const fileHunksWithPureDels: ParsedDiffHunk[] = [
+      {
+        header: '@@ -1,2 +0,0 @@',
+        oldStart: 1,
+        oldLines: 2,
+        newStart: 0,
+        newLines: 0,
+        lines: [
+          { type: 'del', content: 'top del 1', oldLine: 1 },
+          { type: 'del', content: 'top del 2', oldLine: 2 },
+        ],
+      },
+      {
+        header: '@@ -6,1 +3,0 @@',
+        oldStart: 6,
+        oldLines: 1,
+        newStart: 3,
+        newLines: 0,
+        lines: [{ type: 'del', content: 'mid del 6', oldLine: 6 }],
+      },
+      {
+        header: '@@ -10,2 +7,2 @@',
+        oldStart: 10,
+        oldLines: 2,
+        newStart: 7,
+        newLines: 2,
+        lines: [
+          { type: 'context', content: 'line 7', oldLine: 10, newLine: 7 },
+          { type: 'add', content: 'added 8', newLine: 8 },
+        ],
+      },
+    ];
+
+    const expanded = mergeExpandedContextLines([structuredClone(fileHunksWithPureDels[2]!)], {
+      gapKind: 'top',
+      hunkIndex: 0,
+      direction: 'up',
+      startLine: 1,
+      lines: ['line 1', 'line 2', 'line 3', 'line 4', 'line 5', 'line 6'],
+      fileStatus: 'modified',
+      fileHunks: fileHunksWithPureDels,
+    });
+
+    expect(expanded[0]!.lines.slice(0, 6)).toEqual([
+      { type: 'del', content: 'top del 1', oldLine: 1 },
+      { type: 'del', content: 'top del 2', oldLine: 2 },
+      { type: 'context', content: 'line 1', oldLine: 3, newLine: 1 },
+      { type: 'context', content: 'line 2', oldLine: 4, newLine: 2 },
+      { type: 'context', content: 'line 3', oldLine: 5, newLine: 3 },
+      { type: 'del', content: 'mid del 6', oldLine: 6 },
+    ]);
+    // After mid del 6 (old 6 at newStart=3): afterOffset = (6+1)-(3+1) = +3 -> newLine 4 gets oldLine 7
+    expect(expanded[0]!.lines[6]).toEqual({
+      type: 'context',
+      content: 'line 4',
+      oldLine: 7,
+      newLine: 4,
+    });
+
+    // Added file crossing emits 'add' lines from fileHunks
+    const addedFileHunks: ParsedDiffHunk[] = [
+      {
+        header: '@@ -0,0 +1,5 @@',
+        oldStart: 0,
+        oldLines: 0,
+        newStart: 1,
+        newLines: 5,
+        lines: [
+          { type: 'add', content: 'a1', newLine: 1 },
+          { type: 'add', content: 'a2', newLine: 2 },
+          { type: 'add', content: 'a3', newLine: 3 },
+          { type: 'add', content: 'a4', newLine: 4 },
+          { type: 'add', content: 'a5', newLine: 5 },
+        ],
+      },
+    ];
+    const partialAdded: ParsedDiffHunk[] = [
+      {
+        header: '@@ -0,0 +4,2 @@',
+        oldStart: 0,
+        oldLines: 0,
+        newStart: 4,
+        newLines: 2,
+        lines: [
+          { type: 'add', content: 'a4', newLine: 4 },
+          { type: 'add', content: 'a5', newLine: 5 },
+        ],
+      },
+    ];
+    const expandedAdded = mergeExpandedContextLines(partialAdded, {
+      gapKind: 'top',
+      hunkIndex: 0,
+      direction: 'up',
+      startLine: 1,
+      lines: ['a1', 'a2', 'a3'],
+      fileStatus: 'added',
+      fileHunks: addedFileHunks,
+    });
+    expect(expandedAdded[0]!.lines.slice(0, 3)).toEqual([
+      { type: 'add', content: 'a1', newLine: 1 },
+      { type: 'add', content: 'a2', newLine: 2 },
+      { type: 'add', content: 'a3', newLine: 3 },
+    ]);
+  });
+
+  it('keeps remaining gap intact when a shrunken file returns a non-contiguous slice during upward between expansion', () => {
+    const hunks = makeTwoHunkModified(); // hunk 0: 10..14, hunk 1: 40..43
+
+    // Upward between expansion asks for 20..39, but file shrank to 35 lines -> returns 20..35
+    const result = mergeExpandedContextLines(hunks, {
+      gapKind: 'between',
+      hunkIndex: 0,
+      direction: 'up',
+      startLine: 20,
+      lines: Array.from({ length: 16 }, (_, i) => `line ${20 + i}`),
+      fileStatus: 'modified',
+    });
+
+    expect(result).toHaveLength(3);
+    expect(computeContextGaps(result, { fileStatus: 'modified', totalLines: 43 })).toEqual([
+      { kind: 'top', hunkIndex: 0, startLine: 1, endLine: 9, hiddenCount: 9 },
+      { kind: 'between', hunkIndex: 0, startLine: 15, endLine: 19, hiddenCount: 5 },
+      { kind: 'between', hunkIndex: 1, startLine: 36, endLine: 39, hiddenCount: 4 },
+    ]);
   });
 });

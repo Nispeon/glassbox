@@ -342,7 +342,9 @@ export function createWebDemoApi(opts: WebDemoApiOptions): WebDemoApi {
     async readCodeFileLines(req: CodeFileLinesRequest): Promise<CodeFileLinesResult> {
       engine.getState(req.sessionId);
       const normalizedFile = normalizeDemoFilePath(req.file);
-      const rawText = DEMO_SOURCE_FILES[normalizedFile];
+      const rawText = Object.hasOwn(DEMO_SOURCE_FILES, normalizedFile)
+        ? DEMO_SOURCE_FILES[normalizedFile]
+        : undefined;
       if (rawText === undefined) {
         throw new Error(`Demo source file not available: "${req.file}"`);
       }

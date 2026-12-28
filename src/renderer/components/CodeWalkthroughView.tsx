@@ -411,6 +411,10 @@ export function CodeWalkthroughView({
             <div className="gb-cw-hunks">
               {cw.uncoveredFiles.map((file, idx) => {
                 const cardKey = `uncovered-${file.file}-${idx}`;
+                const fileHunks =
+                  cw.fileHunks && Object.hasOwn(cw.fileHunks, file.file)
+                    ? cw.fileHunks[file.file]
+                    : undefined;
                 return (
                   <DiffHunkCard
                     key={cardKey}
@@ -418,6 +422,7 @@ export function CodeWalkthroughView({
                     {...(file.oldFile !== undefined ? { oldFile: file.oldFile } : {})}
                     status={file.status}
                     hunks={file.hunks}
+                    {...(fileHunks ? { fileHunks } : {})}
                     mode={diffMode}
                     {...(idx === 0 ? { dataTour: 'code-diff-stage' } : {})}
                     selectionActive={activeSelectionCardKey === cardKey}
@@ -513,6 +518,10 @@ export function CodeWalkthroughView({
             <div className="gb-cw-hunks">
               {activeStop.hunks.map((hunkRef, idx) => {
                 const cardKey = `${activeStop.id}-${hunkRef.file}-${idx}`;
+                const fileHunks =
+                  cw.fileHunks && Object.hasOwn(cw.fileHunks, hunkRef.file)
+                    ? cw.fileHunks[hunkRef.file]
+                    : undefined;
                 return (
                   <DiffHunkCard
                     key={cardKey}
@@ -523,6 +532,7 @@ export function CodeWalkthroughView({
                     {...(hunkRef.endLine !== undefined ? { endLine: hunkRef.endLine } : {})}
                     {...(hunkRef.note !== undefined ? { note: hunkRef.note } : {})}
                     hunks={hunkRef.hunks}
+                    {...(fileHunks ? { fileHunks } : {})}
                     source={hunkRef.source}
                     mode={diffMode}
                     {...(idx === 0 ? { dataTour: 'code-diff-stage' } : {})}

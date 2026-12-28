@@ -314,6 +314,7 @@ export interface CodeWalkthroughState {
   selectedStopIndex: number;
   reviewedStopIds: string[];
   uncoveredFiles: ParsedDiffFile[];
+  fileHunks?: Record<string, ParsedDiffHunk[]>;
   coverage: CodeWalkthroughCoverage;
 }
 

@@ -119,7 +119,7 @@ export async function readGitFileLines(req: GitFileLinesRequest): Promise<CodeFi
     if (fs.existsSync(resolved)) {
       const fileRealPath = fs.realpathSync(resolved);
       const rel = path.relative(repoRealPath, fileRealPath);
-      if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+      if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
         throw new Error(`File "${normalizedFile}" resolves outside the repository root`);
       }
       const stat = fs.statSync(fileRealPath);

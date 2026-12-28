@@ -744,4 +744,72 @@ describe('Code Walkthrough full-window UI', () => {
     await user.click(within(alert).getByRole('button', { name: /dismiss context expansion error/i }));
     expect(screen.queryByText('File missing on disk')).not.toBeInTheDocument();
   });
+
+  it('preserves add and del lines from other hunks when expanding a partial-file stop card with fileHunks', async () => {
+    const user = userEvent.setup();
+    const totalFileLines = 12;
+    const fullLines = Array.from({ length: totalFileLines }, (_, i) => `const line${i + 1} = ${i + 1};`);
+    fullLines[1] = 'const updated2 = 20;';
+
+    const baseSession = makeStandaloneCodeSession();
+    baseSession.codeWalkthrough!.plan.repoPath = '/tmp/mock-repo';
+    baseSession.codeWalkthrough!.fileHunks = {
+      'src/auth.ts': [
+        {
+          header: '@@ -1,3 +1,3 @@',
+          oldStart: 1,
+          oldLines: 3,
+          newStart: 1,
+          newLines: 3,
+          lines: [
+            { type: 'context', content: fullLines[0]!, oldLine: 1, newLine: 1 },
+            { type: 'del', content: 'const old2 = 2;', oldLine: 2 },
+            { type: 'add', content: 'const updated2 = 20;', newLine: 2 },
+            { type: 'context', content: fullLines[2]!, oldLine: 3, newLine: 3 },
+          ],
+        },
+        {
+          header: '@@ -10,2 +10,2 @@',
+          oldStart: 10,
+          oldLines: 2,
+          newStart: 10,
+          newLines: 2,
+          lines: [
+            { type: 'context', content: fullLines[9]!, oldLine: 10, newLine: 10 },
+            { type: 'add', content: 'const stopLine11 = true;', newLine: 11 },
+          ],
+        },
+      ],
+    };
+    baseSession.codeWalkthrough!.stops[0]!.hunks = [
+      {
+        file: 'src/auth.ts',
+        status: 'modified',
+        startLine: 10,
+        endLine: 11,
+        source: 'git-diff',
+        hunks: [structuredClone(baseSession.codeWalkthrough!.fileHunks['src/auth.ts']![1]!)],
+      },
+    ];
+
+    const { api } = createStatefulFakeApi(baseSession);
+    api.readCodeFileLines = vi.fn(async (req: CodeFileLinesRequest) => ({
+      lines: fullLines.slice(req.startLine - 1, req.endLine),
+      startLine: req.startLine,
+      endLine: Math.min(req.endLine, totalFileLines),
+      totalLines: totalFileLines,
+    }));
+
+    render(<App api={api} />);
+
+    await screen.findByRole('heading', { name: 'Reject missing or guest tokens' });
+    await user.click(screen.getByRole('button', { name: /↑ Expand 9 lines/i }));
+
+    await waitFor(() => {
+      expect(getDiffCodeLine('const old2 = 2;')).toBeInTheDocument();
+      expect(getDiffCodeLine('const updated2 = 20;')).toBeInTheDocument();
+    });
+    expect(getDiffCodeLine('const old2 = 2;').closest('td')).toHaveClass('gb-diff-cell--del');
+    expect(getDiffCodeLine('const updated2 = 20;').closest('td')).toHaveClass('gb-diff-cell--add');
+  });
 });

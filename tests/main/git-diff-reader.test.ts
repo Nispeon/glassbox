@@ -251,6 +251,26 @@ describe('readGitFileLines', () => {
         endLine: MAX_EXPAND_ALL_LINES + 1,
       }),
     ).rejects.toThrow(/exceeds maximum/i);
+
+    // Valid repo directory/file starting with '..' (not '..' traversal) must succeed
+    mkdirSync(path.join(repo, '..fixtures'), { recursive: true });
+    writeFileSync(path.join(repo, '..fixtures', 'test.ts'), 'export const dotdot = 1;\n', 'utf8');
+    const dotdotRes = await readGitFileLines({
+      repoPath: repo,
+      file: '..fixtures/test.ts',
+      startLine: 1,
+      endLine: 5,
+    });
+    expect(dotdotRes).toEqual({
+      lines: ['export const dotdot = 1;'],
+      startLine: 1,
+      endLine: 1,
+      totalLines: 1,
+    });
+
+    await expect(
+      readGitFileLines({ repoPath: repo, file: '../outside.txt', startLine: 1, endLine: 5 }),
+    ).rejects.toThrow(/traversal/i);
   });
 
   it('resolves repoPath, baseRef, and headRef strictly from session state and rejects missing repoPath', async () => {

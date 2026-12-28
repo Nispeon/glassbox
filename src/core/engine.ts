@@ -507,6 +507,7 @@ export function createWalkthroughEngine(deps: WalkthroughEngineDeps): Walkthroug
         selectedStopIndex: 0,
         reviewedStopIds: [],
         uncoveredFiles: resolved.uncoveredFiles,
+        ...(resolved.fileHunks ? { fileHunks: resolved.fileHunks } : {}),
         coverage: resolved.coverage,
       };
 
@@ -720,6 +721,7 @@ export function createWalkthroughEngine(deps: WalkthroughEngineDeps): Walkthroug
         selectedStopIndex: nextSelectedStopIndex,
         reviewedStopIds: Array.from(reviewedIds),
         uncoveredFiles: resolved.uncoveredFiles,
+        ...(resolved.fileHunks ? { fileHunks: resolved.fileHunks } : {}),
         coverage: resolved.coverage,
       };
 

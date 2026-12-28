@@ -284,6 +284,8 @@ describe('resolveCodeWalkthroughDiff', () => {
     // Both edits in the single hunk were covered -> no uncovered changes
     expect(resolved.uncoveredFiles).toEqual([]);
     expect(resolved.coverage).toEqual({ coveredFiles: 1, totalFiles: 1 });
+    expect(resolved.fileHunks?.['src/big.ts']).toHaveLength(1);
+    expect(resolved.fileHunks?.['src/big.ts']?.[0]?.lines).toHaveLength(8);
   });
 
   it('falls back to inlineDiff when rawDiff is not provided', () => {
